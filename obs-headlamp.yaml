@@ -601,4 +601,13 @@ data:
   GF_SECURITY_ADMIN_USER: YWRtaW4=
   GF_SECURITY_ADMIN_PASSWORD: YWRtaW4=
 
-  
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: openshift-obs-flask-app-imagestream
+  namespace: obs
+  labels:
+    app: flask-app
+
+---
