@@ -1,0 +1,40 @@
+---
+- name: Installations
+  hosts: localhost
+  remote_user: vagrant
+
+  tasks:
+    - name: Install Docker 
+      ansible.builtin.apt:
+        name:
+          - docker.io
+        state: present
+        update_cache: true
+
+    - name: Add Vagrant User in Docker Group 
+      ansible.builtin.user:
+        name: vagrant
+        append: true
+        groups: docker
+
+    - name: Install Minikube
+      ansible.builtin.shell: |
+        curl -LO https://storage.googleapis.com/minikube/releases/latest/minikube_latest_amd64.deb
+        sudo dpkg -i minikube_latest_amd64.deb
+
+    - name: Install kubectl
+      ansible.builtin.shell: |
+        sudo apt-get install -y apt-transport-https ca-certificates curl gnupg
+        curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.37/deb/Release.key | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+        sudo chmod 644 /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+        echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.37/deb/ /' | sudo tee /etc/apt/sources.list.d/kubernetes.list
+        sudo chmod 644 /etc/apt/sources.list.d/kubernetes.list 
+        sudo apt-get update
+        sudo apt-get install -y kubectl
+
+    - name: Run Minikube Cluster
+      become: true
+      become_user: vagrant
+      ansible.builtin.shell: |
+        minikube start -p obs --driver=docker
+        kubectl apply -f /home/vagrant/obs-headlamp.yaml

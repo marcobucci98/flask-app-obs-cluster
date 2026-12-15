@@ -1,0 +1,604 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: obs
+  labels:
+    kubernetes.io/metadata.name: obs
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headlamp-obs-flask-app-deployment
+  namespace: obs
+  labels:
+    app: flask-app
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: flask-app
+  template:
+    metadata:
+      labels:
+        app: flask-app
+    spec:
+      containers:
+        - name: headlamp-obs-flask-app-containers
+          image: marcobuccidev/flask-app-obs:0.1.0
+          ports:
+            - containerPort: 5000
+          env:
+            - name: OTEL_METRICS_EXPORTER
+              value: "otlp"
+            - name: MY_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: OTEL_SERVICE_NAME
+              value: "flask-app"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://headlamp-otel-collector-service.obs.svc.cluster.local:4318"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "http/protobuf"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "k8s.pod.name=$(MY_POD_NAME)"
+          imagePullPolicy: Always
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+          lifecycle:
+            postStart:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - mkdir -p /home/appuser/nome-cartella
+          volumeMounts:
+            - name: persistent-volume
+              mountPath: /home/data
+            - name: configmap
+              mountPath: /home/appuser/nome-cartella/testo.txt
+              subPath: testo.txt
+      volumes:
+        - name: persistent-volume
+          persistentVolumeClaim:
+            claimName: headlamp-flask-app-volume-claim
+        - name: configmap
+          configMap:
+            name: headlamp-flask-app-config-map
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: headlamp-flask-app-volume-claim
+  namespace: obs
+  labels:
+    app: flask-app
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: standard
+  volumeMode: Filesystem
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: headlamp-flask-app-config-map
+  namespace: obs
+data:
+  testo.txt: |-
+    configmap
+    configmap
+    configmap
+binaryData: {}
+immutable: false
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headlamp-obs-flask-app-service
+  namespace: obs
+  labels:
+    app: flask-app
+spec:
+  type: ClusterIP
+  selector:
+    app: flask-app
+  ports:
+    - protocol: TCP
+      port: 5000
+      targetPort: 5000
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: headlamp-otel-collector-configmap
+  namespace: obs
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+    processors:
+      batch: {}
+    exporters:
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        resource_constant_labels:
+          included: ["*"]
+      debug:
+        verbosity: detailed
+    service:
+      pipelines:
+        metrics:
+          receivers: [otlp]
+          processors: [batch]
+          exporters: [prometheus, debug]
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headlamp-otel-collector-deployment
+  namespace: obs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+    spec:
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.166.0
+          args:
+            - --config=/etc/otel/config.yaml
+          ports:
+            - containerPort: 4317
+              name: otlp-grpc
+            - containerPort: 4318
+              name: otlp-http
+            - containerPort: 8889
+              name: prom
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: 8889
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: 8889
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel
+      volumes:
+        - name: config
+          configMap:
+            name: headlamp-otel-collector-configmap
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headlamp-otel-collector-service
+  namespace: obs
+spec:
+  selector:
+    app: otel-collector
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+    - name: prom
+      port: 8889
+      targetPort: 8889
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: headlamp-obs-prometheus-configmap
+  namespace: obs
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+    scrape_configs:
+      - job_name: otel-collector
+        static_configs:
+          - targets: ["headlamp-otel-collector-service:8889"]
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headlamp-obs-prometheus-deployment
+  namespace: obs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      containers:
+        - name: headlamp-obs-prometheus-containers
+          image: prom/prometheus:latest
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+          ports:
+            - containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9090
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9090
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "1000m"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: headlamp-obs-prometheus-configmap
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headlamp-obs-prometheus-service
+  namespace: obs
+spec:
+  selector:
+    app: prometheus
+  ports:
+    - port: 9090
+      targetPort: 9090
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasource
+  namespace: obs
+data:
+  datasource.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://headlamp-obs-prometheus-service.obs.svc.cluster.local:9090
+        isDefault: true
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-provider
+  namespace: obs
+data:
+  provider.yaml: |
+    apiVersion: 1
+    providers:
+      - name: default
+        type: file
+        options:
+          path: /var/lib/grafana/dashboards
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: obs
+data:
+  flask-observability.json: |-
+    {
+      "title": "Flask App Observability",
+      "uid": "flask-obs",
+      "schemaVersion": 39,
+      "refresh": "5s",
+      "time": {"from": "now-15m", "to": "now"},
+      "panels": [
+        {"id": 1, "type": "timeseries", "title": "Request rate (req/s per endpoint)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+         "targets": [{"refId": "A", "legendFormat": "{{http_target}}",
+           "expr": "sum by (http_target) (rate(http_server_duration_milliseconds_count[1m]))"}]},
+        {"id": 2, "type": "timeseries", "title": "HTTP errors (4xx / 5xx, req/s)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+         "targets": [
+           {"refId": "A", "legendFormat": "4xx",
+            "expr": "sum(rate(http_server_duration_milliseconds_count{http_status_code=~\"4..\"}[1m]))"},
+           {"refId": "B", "legendFormat": "5xx",
+            "expr": "sum(rate(http_server_duration_milliseconds_count{http_status_code=~\"5..\"}[1m]))"}]},
+        {"id": 3, "type": "timeseries", "title": "Request latency (p50 / p95 / p99)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []},
+         "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+         "targets": [
+           {"refId": "A", "legendFormat": "p50",
+            "expr": "histogram_quantile(0.50, sum by (le) (rate(http_server_duration_milliseconds_bucket[1m])))"},
+           {"refId": "B", "legendFormat": "p95",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_duration_milliseconds_bucket[1m])))"},
+           {"refId": "C", "legendFormat": "p99",
+            "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_duration_milliseconds_bucket[1m])))"}]},
+        {"id": 4, "type": "bargauge", "title": "Requests by endpoint (time range)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+         "options": {"orientation": "horizontal", "displayMode": "gradient"},
+         "targets": [{"refId": "A", "instant": true, "legendFormat": "{{http_target}} [{{http_status_code}}]",
+           "expr": "sum by (http_target, http_status_code) (increase(http_server_duration_milliseconds_count[$__range]))"}]},
+        {"id": 5, "type": "timeseries", "title": "Request rate per pod (req/s)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+         "targets": [{"refId": "A", "legendFormat": "{{k8s_pod_name}}",
+           "expr": "sum by (k8s_pod_name) (rate(http_server_duration_milliseconds_count[1m]))"}]},
+        {"id": 6, "type": "stat", "title": "Total TPS",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+         "targets": [{"refId": "A",
+           "expr": "sum(rate(http_server_duration_milliseconds_count[1m]))"}]}
+      ]
+    }
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: obs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.3.0
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: headlamp-obs-grafana-credential-secret
+                  key: GF_SECURITY_ADMIN_USER
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: headlamp-obs-grafana-credential-secret
+                  key: GF_SECURITY_ADMIN_PASSWORD
+          volumeMounts:
+            - name: datasource
+              mountPath: /etc/grafana/provisioning/datasources
+            - name: provider
+              mountPath: /etc/grafana/provisioning/dashboards
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+      volumes:
+        - name: datasource
+          configMap:
+            name: grafana-datasource
+        - name: provider
+          configMap:
+            name: grafana-dashboard-provider
+        - name: dashboards
+          configMap:
+            name: grafana-dashboards
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: obs
+spec:
+  selector:
+    app: grafana
+  ports:
+    - port: 3000
+      targetPort: 3000
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: headlamp-obs-grafana-ingress
+  namespace: obs
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: grafana.formazionesou.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: grafana
+                port:
+                  number: 3000
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: headlamp-obs-prometheus-ingress
+  namespace: obs
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: prometheus.formazionesou.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: headlamp-obs-prometheus-service
+                port:
+                  number: 9090
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: headlamp-flask-obs-ingress
+  namespace: obs
+  labels:
+    app: flask-app
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: formazionesou.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: headlamp-obs-flask-app-service
+                port:
+                  number: 5000
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: 'obsserviceaccount'
+  namespace: 'obs'
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: obsRole
+  namespace: obs
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: obsRoleBinding
+  namespace: obs
+subjects:
+  - kind: ServiceAccount
+    name: obsserviceaccount
+    namespace: obs
+roleRef:
+  kind: Role
+  name: obsRole
+  apiGroup: rbac.authorization.k8s.io
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: 'headlamp-obs-grafana-credential-secret'
+  namespace: obs 
+type: Opaque
+data:
+  GF_SECURITY_ADMIN_USER: YWRtaW4=
+  GF_SECURITY_ADMIN_PASSWORD: YWRtaW4=
+
+  
