@@ -611,3 +611,27 @@ metadata:
     app: flask-app
 
 ---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  namespace: obs
+  name: openshift-obs-flask-app-buildconfig
+spec:
+  source:
+    type: Git
+    git:
+      uri: 'https://github.com/marcobucci98/flask-app-obs-cluster.git'
+      ref: main
+    contextDir: /
+  strategy:
+    type: Docker
+    dockerStrategy:
+      from:
+        kind: DockerImage
+        name: 'python:3.12-slim'
+  output:
+    to:
+      kind: ImageStreamTag
+      name: 'openshift-obs-flask-app-imagestream:0.1.0'
+  triggers:
+    - type: ConfigChange      
