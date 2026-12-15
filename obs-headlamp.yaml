@@ -601,6 +601,8 @@ data:
   GF_SECURITY_ADMIN_USER: YWRtaW4=
   GF_SECURITY_ADMIN_PASSWORD: YWRtaW4=
 
+
+# openshift
 ---
 apiVersion: image.openshift.io/v1
 kind: ImageStream
@@ -635,3 +637,92 @@ spec:
       name: 'openshift-obs-flask-app-imagestream:0.1.0'
   triggers:
     - type: ConfigChange      
+
+---
+apiVersion: v1.                # Un ResourceQuota permette di limitare il consumo totale di risorse 
+kind: ResourceQuota            # all'interno di un singolo Namespace.
+metadata:                      # Un ResourceQuota può limitare: Risorse di calcolo (requests e limits),
+  name: obs-resource-quota.    # Spazio di archiviazione (storage), Numero di oggetti.
+  namespace: obs
+spec:
+  hard:
+    # Limiti totali per l'intero namespace 'obs'
+    requests.cpu: "2"          # Somma massima delle CPU richieste (2 core)
+    requests.memory: 2Gi       # Somma massima della RAM richiesta (2 GB)
+    limits.cpu: "4"            # Tetto massimo assoluto di CPU (4 core)
+    limits.memory: 4Gi         # Tetto massimo assoluto di RAM (4 GB)
+
+    # Limiti sullo storage
+    requests.storage: 5Gi      # Spazio disco totale massimo per tutti i PVC
+    persistentvolumeclaims: "3" # Numero massimo di PVC nel namespace
+
+    # Limiti sul numero di oggetti creabili
+    pods: "15"                 # Massimo 15 Pod contemporanei (inclusi i Pod di Build)
+    services: "10"             # Massimo 10 Service
+    configmaps: "15"           # Massimo 15 ConfigMap
+    secrets: "15"              # Massimo 15 Secret
+
+---
+apiVersion: v1                 # Un LimitRange stabilisce i limiti minimi, massimi e predefiniti di CPU, memoria RAM e spazio di archiviazione per i singoli container, Pod o PersistentVolumeClaim
+kind: LimitRange               # all'interno di un Namespace.
+metadata:                      
+  name: openshift-obs-LimitRange        
+  namespace: obs
+spec:
+  limits:
+    # Regole per i singoli Container
+    - type: Container
+      default:          # Limits assegnati in automatico se non specificati
+        cpu: 300m
+        memory: 384Mi
+      defaultRequest:   # Requests assegnate in automatico se non specificate
+        cpu: 100m
+        memory: 128Mi
+      max:              # Tetto massimo per un singolo container (l'app Flask usa 500m / 512Mi)
+        cpu: "1"
+        memory: 1Gi
+      min:              # minimo per avviare un container
+        cpu: 50m
+        memory: 64Mi
+
+    # Regole per i PVC
+    - type: PersistentVolumeClaim
+      max:
+        storage: 2Gi
+      min:
+        storage: 500Mi   
+
+---
+# Una Route è il componente che espone un Service interno all'esterno del cluster, 
+# assegnandogli un indirizzo web pubblico (URL) accessibile dal browser.
+# Ciò che fa è creare un dominio pubblico, inoltrare le richieste al service e successivamente ai pod.
+# route -> service -> pod, cifra il traffico in ingresso tramite certificati TLS.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: headlamp-obs-flask-app-route  
+  namespace: obs
+  labels:
+    app: flask-app
+spec:
+  to:
+    kind: Service
+    name: headlamp-obs-flask-app-service # nome service flask-app
+    weight: 100
+  port:
+    targetPort: 5000 # porta service
+  tls:
+    termination: edge                       # Stabilisce dove decifrare il traffico HTTPS proveniente dall'utente prima di raggiungere il tuo container:
+                                            # edge: HTTPS viene terminata e decifrata sul Router OpenShift,
+                                            # dal router al pod la comunicazione è in chiaro.
+                                            # passthrough: sarà il pod stesso ad occuparsi di decifrare il traffico
+                                            # tramite i propri certificati.
+                                            # re-encrypt: Il Router OpenShift decifra il traffico esterno usando il certificato pubblico della Route.
+                                            # poi il traffico viene nuovamente cifrato utilizzando un'altro certificato interno prima di inviarlo al pod.
+
+    insecureEdgeTerminationPolicy: Redirect # Stabilisce come deve comportarsi il router quando si prova ad utilizzare il traffico non cifrato:
+                                            # redirect: Reindirizza automaticamente HTTP -> HTTPS
+                                            # none: blocca il traffico non cifrato, l'utente riceve errore qaundo utilizza http://
+                                            # allow: permette entrambi i tipi di traffico
+  wildcardPolicy: None
+
