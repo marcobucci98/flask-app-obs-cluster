@@ -1,362 +1,380 @@
 ---
-apiVersion: v1
-kind: Namespace
+# namespace 
+apiVersion: v1 # api
+kind: Namespace # tipo risorsa
 metadata:
-  name: obs
+  name: obs # namespace
   labels:
     kubernetes.io/metadata.name: obs
 
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: apps/v1 # api
+kind: Deployment # tipo di risorsa
 metadata:
-  name: headlamp-obs-flask-app-deployment
-  namespace: obs
+  name: headlamp-obs-flask-app-deployment # Nome Deployment
+  namespace: obs   # namespace
   labels:
-    app: flask-app
+    app: flask-app # Etichetta
 spec:
-  replicas: 3
-  selector:
+  replicas: 3 # numero di repliche
+  selector:  # etichetta per il Deployment che individua i Pod da gestire
     matchLabels:
       app: flask-app
-  template:
+  template: # Modello usato per creare ciascuno dei 3 Pod
     metadata:
       labels:
-        app: flask-app
+        app: flask-app # Etichetta assegnata a ogni Pod (deve corrispondere a matchLabels sopra)
     spec:
       containers:
-        - name: headlamp-obs-flask-app-containers
-          image: marcobuccidev/flask-app-obs:0.1.0
+        - name: headlamp-obs-flask-app-containers # Nome del container all'interno del Pod
+          image: marcobuccidev/flask-app-obs:0.1.0 # Immagine Docker da scaricare ed eseguire
           ports:
-            - containerPort: 5000
-          env:
-            - name: OTEL_METRICS_EXPORTER
+            - containerPort: 5000 # Porta di rete su cui l'applicazione Flask è in ascolto nel container
+          env: # Variabili d'ambiente per configurare l'auto-strumentazione OpenTelemetry
+            - name: OTEL_METRICS_EXPORTER # Abilita l'esportazione delle metriche in formato OTLP
               value: "otlp"
-            - name: MY_POD_NAME
+            - name: MY_POD_NAME # Recupera il nome assegnato al singolo Pod
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            - name: OTEL_SERVICE_NAME
-              value: "flask-app"
+            - name: OTEL_SERVICE_NAME 
+              value: "flask-app" # Nome del servizio mostrato nelle dashboard di Grafana e Prometheus
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: "http://headlamp-otel-collector-service.obs.svc.cluster.local:4318"
-            - name: OTEL_EXPORTER_OTLP_PROTOCOL
-              value: "http/protobuf"
+              value: "http://headlamp-otel-collector-service.obs.svc.cluster.local:4318" # DNS interno del servizio OpenTelemetry Collector
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL 
+              value: "http/protobuf" # Protocollo di comunicazione HTTP binario verso il Collector
             - name: OTEL_RESOURCE_ATTRIBUTES
-              value: "k8s.pod.name=$(MY_POD_NAME)"
-          imagePullPolicy: Always
-          readinessProbe:
+              value: "k8s.pod.name=$(MY_POD_NAME)" # Aggiunge il nome del Pod come attributo alle metriche per distinzione
+          imagePullPolicy: Always # Forza il controllo/download dell'immagine aggiornata a ogni avvio del Pod
+          readinessProbe: # Sonda per la verifica se il container può iniziare a ricevere traffico
             httpGet:
               path: /
               port: 5000
             initialDelaySeconds: 5
             periodSeconds: 10
-          livenessProbe:
+          livenessProbe: # riavvia il container se l'applicazione si blocca
             httpGet:
               path: /
               port: 5000
             initialDelaySeconds: 15
             periodSeconds: 20
-          resources:
-            requests:
+          resources: # risorse minime e massime sulle risorse hardware del container 
+            requests: # Risorse minime
               memory: "128Mi"
-              cpu: "100m"
-            limits:
+              cpu: "100m"      
+            limits: # Risorse massime
               memory: "256Mi"
               cpu: "500m"
-          lifecycle:
-            postStart:
+          lifecycle: # Azioni legate al ciclo di vita del container
+            postStart: # Comando eseguito dopo la creazione del container
               exec:
                 command:
                   - /bin/sh
                   - -c
                   - mkdir -p /home/appuser/nome-cartella
-          volumeMounts:
+          volumeMounts: # montaggio volumi
+            # Collega il disco persistente nella cartella /home/data
             - name: persistent-volume
               mountPath: /home/data
+            # Monta il singolo file senza sovrascrivere il resto della directory
             - name: configmap
               mountPath: /home/appuser/nome-cartella/testo.txt
               subPath: testo.txt
-      volumes:
+      volumes:  # dichiarazioni dei volumi  
+        # Collega il PersistentVolumeClaim esistente nel namespace
         - name: persistent-volume
           persistentVolumeClaim:
             claimName: headlamp-flask-app-volume-claim
+        # Collega la ConfigMap contenente i file di configurazione
         - name: configmap
           configMap:
             name: headlamp-flask-app-config-map
 
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: headlamp-flask-app-volume-claim
-  namespace: obs
-  labels:
-    app: flask-app
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 1Gi
-  storageClassName: standard
-  volumeMode: Filesystem
 
 ---
-apiVersion: v1
-kind: ConfigMap
+apiVersion: v1 # api
+kind: PersistentVolumeClaim # tipo di risorsa
 metadata:
-  name: headlamp-flask-app-config-map
-  namespace: obs
-data:
+  name: headlamp-flask-app-volume-claim # nome pvc
+  namespace: obs # namespace in cui viene creato il volume 
+  labels: # etichette
+    app: flask-app
+spec: # Modalità di accesso al disco (Access Modes):
+  # - ReadWriteOnce (RWO): il volume può essere montato in lettura/scrittura da un solo nodo alla volta.
+  # - ReadOnlyMany (ROX): il volume può essere montato in sola lettura da più nodi contemporaneamente.
+  # - ReadWriteMany (RWX): il volume può essere montato in lettura/scrittura da più nodi contemporaneamente (es. NFS, CephFS).
+  # - ReadWriteOncePod (RWOP): il volume può essere montato in lettura/scrittura da un solo singolo Pod nell'intero cluster.
+  accessModes:
+    - ReadWriteOnce
+  resources: # Quantità di spazio disco richiesta al cluster
+    requests:
+      storage: 1Gi
+  # Classe di storage che definisce il tipo di disco da creare (es. SSD, disco di rete)
+  # Nota per OpenShift: se 'standard' non esiste, rimuovi questa riga per usare la classe predefinita del cluster
+  storageClassName: standard
+  # Formato con cui il volume viene esposto al container:
+  # Filesystem = montato come una normale directory (es. /home/data) anziché come dispositivo a blocchi grezzo
+  volumeMode: Filesystem
+
+
+---
+apiVersion: v1 # api 
+kind: ConfigMap # tipo risorsa
+metadata:
+  name: headlamp-flask-app-config-map # nome risorsa
+  namespace: obs # namespace
+data: # dati 
   testo.txt: |-
     configmap
     configmap
     configmap
-binaryData: {}
-immutable: false
+binaryData: {} # Dati binari codificati in Base64
+immutable: false # Controlla se la ConfigMap può essere modificata dopo la creazione:
+                 # - false: i dati possono essere aggiornati in qualsiasi momento
+                 # - true: blocca ogni modifica (migliora le prestazioni del cluster evitando controlli continui sui Pod)
 
 ---
-apiVersion: v1
-kind: Service
+apiVersion: v1 # api
+kind: Service # tipo risorsa
 metadata:
-  name: headlamp-obs-flask-app-service
-  namespace: obs
+  name: headlamp-obs-flask-app-service # Nome Service (diventa anche il suo nome DNS interno: headlamp-obs-flask-app-service.obs.svc.cluster.local)
+  namespace: obs # namespace
   labels:
-    app: flask-app
+    app: flask-app # Etichette per raggruppare e filtrare il Service
 spec:
-  type: ClusterIP
+  type: ClusterIP # Tipologia di esposizione del Service:
+                  # - ClusterIP (Predefinito): espone il Service solo su un IP interno raggiungibile dall'interno del cluster (perfetto dietro una Route).
+                  # - NodePort: apre una porta statica (es. 30000-32767) sull'indirizzo IP di ogni nodo fisico del cluster.
+                  # - LoadBalancer: richiede un bilanciatore di carico esterno al provider cloud (es. AWS ELB, MetalLB).
+                  # Criterio di selezione: instrada il traffico solo verso i Pod attivi (che passano la readinessProbe) con etichetta app: flask-app
   selector:
     app: flask-app
-  ports:
-    - protocol: TCP
+  ports: # Configurazione delle porte di rete
+    - protocol: TCP # Protocollo di rete utilizzato (TCP o UDP)
       port: 5000
-      targetPort: 5000
+      targetPort: 5000 # Porta in ascolto del container 
+
 
 ---
-apiVersion: v1
-kind: ConfigMap
+apiVersion: v1 # api
+kind: ConfigMap # Tipo di risorsa
 metadata:
-  name: headlamp-otel-collector-configmap
-  namespace: obs
+  name: headlamp-otel-collector-configmap # Nome ConfigMap (montata poi nel Deployment del Collector)
+  namespace: obs # namespace
 data:
-  config.yaml: |
-    receivers:
-      otlp:
+  config.yaml: | # file montato nel container
+    receivers: # 1. RECEIVERS: definisce come il Collector riceve i dati di telemetria dalle applicazioni
+      otlp: # Ricevitore standard OpenTelemetry Protocol (OTLP)
         protocols:
-          grpc:
+          grpc: # Abilita l'ascolto su gRPC (porta standard 4317) su tutte le interfacce di rete
             endpoint: 0.0.0.0:4317
-          http:
+          http: # Abilita l'ascolto su HTTP/Protobuf (porta standard 4318, usata dalla tua app Flask)
             endpoint: 0.0.0.0:4318
-    processors:
-      batch: {}
-    exporters:
-      prometheus:
+
+    processors: # 2. PROCESSORS: elabora, filtra/raggruppa i dati prima di spedirli verso l'esterno
+      batch: {} # Raggruppa le metriche in lotti (batch) per ridurre il numero di richieste e ottimizzare la rete
+
+    exporters: # 3. EXPORTERS: definisce dove e in quale formato inviare o esporre i dati elaborati
+      prometheus: # Esportatore Prometheus: apre un server HTTP interno da cui Prometheus può leggere (scrape) le metriche
         endpoint: 0.0.0.0:8889
-        resource_constant_labels:
+        resource_constant_labels: # Converte tutti gli attributi della risorsa (es. k8s.pod.name) in etichette (label) Prometheus
           included: ["*"]
-      debug:
-        verbosity: detailed
-    service:
+      debug: # Esportatore Debug: stampa i dati ricevuti direttamente nei log del Pod Collector per verifica/troubleshooting
+        verbosity: detailed # Livello massimo di dettaglio nei log (mostra metadati, attributi e valori delle singole metriche)
+
+    service: # 4. SERVICE: collega insieme Receivers, Processors ed Exporters per attivare i flussi (Pipelines)
       pipelines:
-        metrics:
-          receivers: [otlp]
-          processors: [batch]
-          exporters: [prometheus, debug]
+        metrics: # Pipeline dedicata alle Metriche (altre opzioni possibili sarebbero 'traces' e 'logs')
+          receivers: [otlp]                  # Riceve via OTLP (4317/4318)
+          processors: [batch]                # Impacchetta i dati in lotti
+          exporters: [prometheus, debug]     # Li espone su :8889 per Prometheus e li scrive nei log
+
 
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: apps/v1 # api
+kind: Deployment # Tipo di risorsa
 metadata:
-  name: headlamp-otel-collector-deployment
-  namespace: obs
+  name: headlamp-otel-collector-deployment # Nome del Deployment
+  namespace: obs # namespace
 spec:
-  replicas: 1
-  selector:
+  replicas: 1 # numero di repliche
+  selector:   # selezione: collega questo Deployment ai Pod che hanno l'etichetta app: otel-collector 
     matchLabels:
       app: otel-collector
-  template:
+  template: # Modello usato per creare il Pod del Collector
     metadata:
       labels:
-        app: otel-collector
+        app: otel-collector # Etichetta assegnata al Pod (deve corrispondere a matchLabels sopra e al selector del Service)
     spec:
       containers:
-        - name: otel-collector
-          image: otel/opentelemetry-collector-contrib:0.166.0
-          args:
+        - name: otel-collector # Nome del container all'interno del Pod
+          image: otel/opentelemetry-collector-contrib:0.166.0 # immagine 
+          args: # Argomenti passati all'avvio del processo nel container:
+                # indica al Collector di caricare il file di configurazione montato dalla ConfigMap
             - --config=/etc/otel/config.yaml
-          ports:
-            - containerPort: 4317
+          ports: # Porte di rete esposte dal container
+            - containerPort: 4317 # Porta per ricevere dati di telemetria tramite protocollo gRPC
               name: otlp-grpc
-            - containerPort: 4318
+            - containerPort: 4318 # Porta per ricevere dati di telemetria tramite protocollo HTTP (usata dalla tua app Flask)
               name: otlp-http
-            - containerPort: 8889
+            - containerPort: 8889 # Porta su cui l'exporter Prometheus espone le metriche raccolte
               name: prom
-          readinessProbe:
+          readinessProbe: # verifica che l'endpoint /metrics risponda prima di accettare traffico
             httpGet:
               path: /metrics
               port: 8889
             initialDelaySeconds: 5
             periodSeconds: 10
-          livenessProbe:
+          livenessProbe: # riavvia il container se il server metriche smette di rispondere
             httpGet:
               path: /metrics
               port: 8889
             initialDelaySeconds: 15
             periodSeconds: 20
-          resources:
+          # risorse minime e massime 
+          resources: # risorse minime
             requests:
               memory: "128Mi"
               cpu: "100m"
-            limits:
+            limits: # risorse massime
               memory: "256Mi"
               cpu: "500m"
-          volumeMounts:
-            - name: config
+          volumeMounts: # montaggio volumi
+            - name: config # Monta il contenuto della ConfigMap dentro la cartella /etc/otel (creando /etc/otel/config.yaml)
               mountPath: /etc/otel
-      volumes:
-        - name: config
+      volumes: # Definizione delle sorgenti dei volumi
+        - name: config # Collega la ConfigMap contenente la pipeline di configurazione del Collector
           configMap:
             name: headlamp-otel-collector-configmap
 
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: headlamp-otel-collector-service
-  namespace: obs
-spec:
-  selector:
-    app: otel-collector
-  ports:
-    - name: otlp-grpc
-      port: 4317
-      targetPort: 4317
-    - name: otlp-http
-      port: 4318
-      targetPort: 4318
-    - name: prom
-      port: 8889
-      targetPort: 8889
 
 ---
-apiVersion: v1
-kind: ConfigMap
+apiVersion: v1 # api 
+kind: ConfigMap # tipo risorsa
 metadata:
-  name: headlamp-obs-prometheus-configmap
-  namespace: obs
+  name: headlamp-obs-prometheus-configmap # nome risorsa
+  namespace: obs # namespace
 data:
-  prometheus.yml: |
-    global:
-      scrape_interval: 15s
-    scrape_configs:
-      - job_name: otel-collector
+  prometheus.yml: | # file di configurazione letto da prometheus
+    global: # Impostazioni globali valide per le operazioni di raccolta dati
+      scrape_interval: 15s # frequenza di scrape degli endpoint per raccogliere nuove metriche (ogni 15 secondi)
+    scrape_configs: # Elenco dei sistemi/servizi da monitorare (Target)
+      - job_name: otel-collector # Nome logico assegnato a questo gruppo di raccolta (diventa l'etichetta job="otel-collector" nelle metriche)
         static_configs:
-          - targets: ["headlamp-otel-collector-service:8889"]
+          - targets: ["headlamp-otel-collector-service:8889"] # Indirizzo DNS interno e porta del Service dell'OpenTelemetry Collector
+                                                              # Di default Prometheus interroga il percorso HTTP /metrics (quindi http://headlamp-otel-collector-service:8889/metrics)
+
 
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: apps/v1 # api
+kind: Deployment # tipo di risorsa
 metadata:
-  name: headlamp-obs-prometheus-deployment
-  namespace: obs
+  name: headlamp-obs-prometheus-deployment # nome risorsa
+  namespace: obs # namespace
 spec:
-  replicas: 1
-  selector:
+  replicas: 1 # replica
+  selector: # selezione: collega questo Deployment ai Pod che hanno l'etichetta app: prometheus
     matchLabels:
       app: prometheus
-  template:
-    metadata:
+  template: # Modello usato per creare il Pod di Prometheus
+    metadata: 
       labels:
-        app: prometheus
+        app: prometheus # Etichetta assegnata al Pod (uguale a matchlabels e all'etichetta del service)
     spec:
       containers:
-        - name: headlamp-obs-prometheus-containers
-          image: prom/prometheus:latest
-          args:
+        - name: headlamp-obs-prometheus-containers # Nome del container
+          image: prom/prometheus:latest # Immagine ufficiale di Prometheus 
+          args: # Argomenti passati all'avvio del processo nel container: indica a Prometheus di leggere il file di configurazione montato dalla ConfigMap
             - --config.file=/etc/prometheus/prometheus.yml
-          ports:
+          ports: # Porta di rete su cui sono esposte l'interfaccia web e le API di Prometheus
             - containerPort: 9090
-          readinessProbe:
+          readinessProbe: # verifica l'endpoint nativo /-/ready per sapere quando Prometheus può ricevere query
             httpGet:
               path: /-/ready
               port: 9090
             initialDelaySeconds: 10
             periodSeconds: 10
-          livenessProbe:
+          livenessProbe: # verifica l'endpoint nativo /-/healthy; se fallisce, riavvia il container
             httpGet:
               path: /-/healthy
               port: 9090
             initialDelaySeconds: 20
             periodSeconds: 20
+          # risorse
           resources:
+            # risorse minime 
             requests:
               memory: "256Mi"
               cpu: "100m"
+            # risorse massime 
             limits:
               memory: "512Mi"
               cpu: "1000m"
+          # montaggio volumi 
           volumeMounts:
-            - name: config
+            - name: config # Monta il contenuto della ConfigMap dentro /etc/prometheus (creando /etc/prometheus/prometheus.yml)
               mountPath: /etc/prometheus
-      volumes:
-        - name: config
+      volumes: # Definizione delle sorgenti dei volumi disponibili per il Pod
+        - name: config # Collega la ConfigMap contenente la configurazione di scrape di Prometheus
           configMap:
             name: headlamp-obs-prometheus-configmap
 
 ---
-apiVersion: v1
-kind: Service
+apiVersion: v1 # api 
+kind: Service # tipo risorsa
 metadata:
-  name: headlamp-obs-prometheus-service
-  namespace: obs
+  name: headlamp-obs-prometheus-service # nome risorsa
+  namespace: obs # namespace
 spec:
+  # default: clusterIP, espone il Service solo su un IP interno raggiungibile dall'interno del cluster o tramite Route
   selector:
-    app: prometheus
-  ports:
-    - port: 9090
-      targetPort: 9090
+    app: prometheus # selezione: inoltra il traffico verso i Pod attivi con etichetta app: prometheus
+  ports: # Configurazione delle porte di rete
+    - port: 9090 # Porta esposta dal Service verso gli altri componenti del cluster
+      targetPort: 9090 # Porta del container in ascolto
 
 ---
-apiVersion: v1
-kind: ConfigMap
+apiVersion: v1 # api
+kind: ConfigMap # tipo di risorsa
 metadata:
-  name: grafana-datasource
-  namespace: obs
+  name: grafana-datasource # nome risorsa
+  namespace: obs # namespace
 data:
-  datasource.yaml: |
-    apiVersion: 1
-    datasources:
-      - name: Prometheus
-        uid: prometheus
-        type: prometheus
-        access: proxy
-        url: http://headlamp-obs-prometheus-service.obs.svc.cluster.local:9090
-        isDefault: true
+  datasource.yaml: | # file di configurazione database
+    apiVersion: 1 # versione
+    datasources: # Elenco delle sorgenti dati
+      - name: Prometheus # Nome visibile nell'interfaccia grafica di Grafana
+        uid: prometheus # Identificativo univoco fisso 
+        type: prometheus # database da collegare
+        access: proxy # Modalità di connessione:
+                      # - proxy (Server): il server backend di Grafana interroga Prometheus per conto dell'utente.
+                      # - direct (Browser): il browser dell'utente prova a contattare direttamente l'URL di Prometheus.
+        url: http://headlamp-obs-prometheus-service.obs.svc.cluster.local:9090 # DNS interno del Service di Prometheus all'interno del cluster
+        isDefault: true # Imposta Prometheus come sorgente dati predefinita
 
 ---
-apiVersion: v1
-kind: ConfigMap
+apiVersion: v1 # api
+kind: ConfigMap # tipo risorsa
 metadata:
-  name: grafana-dashboard-provider
-  namespace: obs
+  name: grafana-dashboard-provider # nome risorsa
+  namespace: obs # namespace
 data:
   provider.yaml: |
-    apiVersion: 1
-    providers:
-      - name: default
-        type: file
-        options:
-          path: /var/lib/grafana/dashboards
+    apiVersion: 1 # api
+    providers: # elenco sorgenti per le definizioni delle dashboard
+      - name: default # nome logico
+        type: file # tipo di sorgente, in questo caso come file
+        options:                            # grafana cercherà il file di configurazione della dashboard in questa cartella
+          path: /var/lib/grafana/dashboards # (cartella per la ConfigMap 'grafana-dashboards')
 
 ---
-apiVersion: v1
-kind: ConfigMap
+apiVersion: v1 # api
+kind: ConfigMap # tipo risorsa
 metadata:
-  name: grafana-dashboards
-  namespace: obs
+  name: grafana-dashboards #nome risorsa
+  namespace: obs # namespace
 data:
-  flask-observability.json: |-
+  flask-observability.json: |- # Nome del file JSON letto dal provider di Grafana per creare automaticamente la dashboard
     {
       "title": "Flask App Observability",
       "uid": "flask-obs",
@@ -408,201 +426,207 @@ data:
     }
 
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: apps/v1 # api
+kind: Deployment # tipo risorsa
 metadata:
-  name: grafana
-  namespace: obs
+  name: grafana # nome risorsa
+  namespace: obs # namespace
 spec:
-  replicas: 1
-  selector:
+  replicas: 1 # repliche
+  selector: # collega questo Deployment ai Pod che hanno l'etichetta app: grafana
     matchLabels:
-      app: grafana
+      app: grafana 
   template:
     metadata:
       labels:
-        app: grafana
+        app: etichetta per il container
     spec:
       containers:
-        - name: grafana
-          image: grafana/grafana:11.3.0
-          ports:
+        - name: grafana # nome containers
+          image: grafana/grafana:11.3.0 # immagine
+          ports: # Porta di rete su cui l'interfaccia web di Grafana è in ascolto
             - containerPort: 3000
-          readinessProbe:
+          readinessProbe: # verifica l'endpoint /api/health per sapere quando Grafana è pronto a ricevere traffico
             httpGet:
               path: /api/health
               port: 3000
             initialDelaySeconds: 10
             periodSeconds: 10
-          livenessProbe:
+          livenessProbe: # riavvia il container se il servizio web di Grafana smette di rispondere
             httpGet:
               path: /api/health
               port: 3000
             initialDelaySeconds: 20
             periodSeconds: 20
-          resources:
-            requests:
+          resources: # risorse
+            requests: # risorse minime
               memory: "256Mi"
               cpu: "100m"
-            limits:
+            limits: # risorse massime
               memory: "512Mi"
               cpu: "500m"
-          env:
-            - name: GF_SECURITY_ADMIN_USER
+          env: # Variabili d'ambiente per le credenziali dell'utente
+            - name: GF_SECURITY_ADMIN_USER # Legge lo username in modo sicuro dal Secret
               valueFrom:
                 secretKeyRef:
-                  name: headlamp-obs-grafana-credential-secret
+                  name: headlamp-obs-grafana-credential-secret # secret
                   key: GF_SECURITY_ADMIN_USER
-            - name: GF_SECURITY_ADMIN_PASSWORD
+            - name: GF_SECURITY_ADMIN_PASSWORD # Legge la password in modo sicuro dal Secret
               valueFrom:
                 secretKeyRef:
-                  name: headlamp-obs-grafana-credential-secret
+                  name: headlamp-obs-grafana-credential-secret # secret
                   key: GF_SECURITY_ADMIN_PASSWORD
           volumeMounts:
-            - name: datasource
+            - name: datasource # 
               mountPath: /etc/grafana/provisioning/datasources
             - name: provider
               mountPath: /etc/grafana/provisioning/dashboards
             - name: dashboards
               mountPath: /var/lib/grafana/dashboards
       volumes:
-        - name: datasource
+        - name: datasource # datasource configmap per la configurazione di prometheus
           configMap:
             name: grafana-datasource
-        - name: provider
+        - name: provider # configmap del dashboard provider
           configMap:
             name: grafana-dashboard-provider
-        - name: dashboards
+        - name: dashboards # configmap dashboard
           configMap:
             name: grafana-dashboards
 
 ---
-apiVersion: v1
-kind: Service
+apiVersion: v1 # api
+kind: Service # Tipo di risorsa
 metadata:
-  name: grafana
-  namespace: obs
+  name: grafana # nome risorsa
+  namespace: obs # namespace
 spec:
-  selector:
-    app: grafana
-  ports:
-    - port: 3000
-      targetPort: 3000
+  selector: # inoltra il traffico verso i Pod attivi con etichetta app: grafana
+    app: grafana 
+  ports: # Configurazione delle porte di rete
+    - port: 3000 # Porta esposta dal Service
+      targetPort: 3000 # Porta del container in ascolto
+
+
 
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: networking.k8s.io/v1 # api
+kind: Ingress # tipo di risorsa
 metadata:
-  name: headlamp-obs-grafana-ingress
-  namespace: obs
+  name: headlamp-obs-grafana-ingress # nome risorsa
+  namespace: obs # namespace
 spec:
-  ingressClassName: traefik
+  ingressClassName: traefik # controller di rete
   rules:
-    - host: grafana.formazionesou.com
+    - host: grafana.formazionesou.com # nome dns
       http:
         paths:
-          - path: /
-            pathType: Prefix
-            backend:
+          - path: / # indica il percorso base dell'URL da intercettare
+            pathType: Prefix # - Prefix: accetta ogni richiesta (/api, /login...)
+                             # - Exact: errore 404
+            backend: # Destinazione a cui inoltrare il traffico
               service:
                 name: grafana
                 port:
                   number: 3000
 
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: networking.k8s.io/v1 # api
+kind: Ingress #tipo di risorsa
 metadata:
-  name: headlamp-obs-prometheus-ingress
-  namespace: obs
+  name: headlamp-obs-prometheus-ingress # nome risorsa
+  namespace: obs # namespace
 spec:
-  ingressClassName: traefik
+  ingressClassName: traefik # controller di rete
   rules:
-    - host: prometheus.formazionesou.com
+    - host: prometheus.formazionesou.com # nome dns
       http:
         paths:
-          - path: /
-            pathType: Prefix
-            backend:
+          - path: / # indica il percorso base dell'URL da intercettare
+            pathType: Prefix # - Prefix: accetta ogni richiesta (/api, /login...)
+                             # - Exact: errore 404
+            backend: # Destinazione a cui inoltrare il traffico
               service:
                 name: headlamp-obs-prometheus-service
                 port:
                   number: 9090
 
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: networking.k8s.io/v1 # api
+kind: Ingress # tipo risorsa
 metadata:
-  name: headlamp-flask-obs-ingress
-  namespace: obs
+  name: headlamp-flask-obs-ingress # nome risorsa
+  namespace: obs # namespace
   labels:
-    app: flask-app
+    app: flask-app # etichetta 
 spec:
-  ingressClassName: traefik
+  ingressClassName: traefik # controller di rete
   rules:
-    - host: formazionesou.com
+    - host: formazionesou.com # nome dns
       http:
         paths:
           - path: /
-            pathType: Prefix
-            backend:
+            pathType: Prefix # - Prefix: accetta ogni richiesta (/api, /login...)
+                             # - Exact: errore 404
+            backend: # Destinazione a cui inoltrare il traffico
               service:
                 name: headlamp-obs-flask-app-service
                 port:
                   number: 5000
 
 ---
-apiVersion: v1
-kind: ServiceAccount
+apiVersion: v1 # api 
+kind: ServiceAccount # tipo risorsa
 metadata:
-  name: 'obsserviceaccount'
-  namespace: 'obs'
+  name: 'obsserviceaccount' # nome risorsa
+  namespace: 'obs' # namespace
 
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+apiVersion: rbac.authorization.k8s.io/v1 # api
+kind: Role # tipo risorsa
 metadata:
-  name: obsRole
-  namespace: obs
-rules:
-  - apiGroups: [""]
+  name: obsRole # nome risorsa
+  namespace: obs # namespace
+rules: # regole di autorizzazione
+  - apiGroups: [""] # gruppo api core ("") permessi completi su Pod, Service, ConfigMap e PVC
     resources: ["pods", "services", "configmaps", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["apps"]
+  - apiGroups: ["apps"] # gruppo api 'apps' permessi completi su Deployment, ReplicaSet e StatefulSet
     resources: ["deployments", "replicasets", "statefulsets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["networking.k8s.io"]
+  - apiGroups: ["networking.k8s.io"] # Gruppo API 'networking.k8s.io': permessi completi sugli Ingress
     resources: ["ingresses"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1 # api
+kind: RoleBinding # tipo risorsa
 metadata:
-  name: obsRoleBinding
-  namespace: obs
-subjects:
+  name: obsRoleBinding # nome risorsa
+  namespace: obs # namespace
+subjects: # a chi vengono assegnati i permessi
   - kind: ServiceAccount
     name: obsserviceaccount
     namespace: obs
-roleRef:
+roleRef: # Riferimento al Role che contiene le regole di autorizzazione da applicare
   kind: Role
   name: obsRole
   apiGroup: rbac.authorization.k8s.io
 
 ---
-apiVersion: v1
-kind: Secret
+apiVersion: v1 # api
+kind: Secret # tipo risorsa
 metadata:
-  name: 'headlamp-obs-grafana-credential-secret'
-  namespace: obs 
-type: Opaque
+  name: 'headlamp-obs-grafana-credential-secret' # nome risorsa
+  namespace: obs # namespace
+type: Opaque # opaque: archivio generico di coppie chiave valore
 data:
-  GF_SECURITY_ADMIN_USER: YWRtaW4=
-  GF_SECURITY_ADMIN_PASSWORD: YWRtaW4=
+  GF_SECURITY_ADMIN_USER: YWRtaW4= # codifica in Base64
+  GF_SECURITY_ADMIN_PASSWORD: YWRtaW4= # codifica in Base64
 
-
-# openshift
+#############
+# openshift #
+#############
 ---
 apiVersion: image.openshift.io/v1
 kind: ImageStream
