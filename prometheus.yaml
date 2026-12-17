@@ -1,0 +1,104 @@
+---
+apiVersion: v1 # api 
+kind: ConfigMap # tipo risorsa
+metadata:
+  name: headlamp-obs-prometheus-configmap # nome risorsa
+  namespace: obs # namespace
+data:
+  prometheus.yml: | # file di configurazione letto da prometheus
+    global: # Impostazioni globali valide per le operazioni di raccolta dati
+      scrape_interval: 15s # frequenza di scrape degli endpoint per raccogliere nuove metriche (ogni 15 secondi)
+    scrape_configs: # Elenco dei sistemi/servizi da monitorare (Target)
+      - job_name: otel-collector # Nome logico assegnato a questo gruppo di raccolta (diventa l'etichetta job="otel-collector" nelle metriche)
+        static_configs:
+          - targets: ["headlamp-otel-collector-service:8889"] # Indirizzo DNS interno e porta del Service dell'OpenTelemetry Collector
+                                                              # Di default Prometheus interroga il percorso HTTP /metrics (quindi http://headlamp-otel-collector-service:8889/metrics)
+
+---
+apiVersion: apps/v1 # api
+kind: Deployment # tipo di risorsa
+metadata:
+  name: headlamp-obs-prometheus-deployment # nome risorsa
+  namespace: obs # namespace
+spec:
+  replicas: 1 # replica
+  selector: # selezione: collega questo Deployment ai Pod che hanno l'etichetta app: prometheus
+    matchLabels:
+      app: prometheus
+  template: # Modello usato per creare il Pod di Prometheus
+    metadata: 
+      labels:
+        app: prometheus # Etichetta assegnata al Pod (uguale a matchlabels e all'etichetta del service)
+    spec:
+      containers:
+        - name: headlamp-obs-prometheus-containers # Nome del container
+          image: prom/prometheus:latest # Immagine ufficiale di Prometheus 
+          args: # Argomenti passati all'avvio del processo nel container: indica a Prometheus di leggere il file di configurazione montato dalla ConfigMap
+            - --config.file=/etc/prometheus/prometheus.yml
+          ports: # Porta di rete su cui sono esposte l'interfaccia web e le API di Prometheus
+            - containerPort: 9090
+          readinessProbe: # verifica l'endpoint nativo /-/ready per sapere quando Prometheus può ricevere query
+            httpGet:
+              path: /-/ready
+              port: 9090
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe: # verifica l'endpoint nativo /-/healthy; se fallisce, riavvia il container
+            httpGet:
+              path: /-/healthy
+              port: 9090
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          # risorse
+          resources:
+            # risorse minime 
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            # risorse massime 
+            limits:
+              memory: "512Mi"
+              cpu: "1000m"
+          # montaggio volumi 
+          volumeMounts:
+            - name: config # Monta il contenuto della ConfigMap dentro /etc/prometheus (creando /etc/prometheus/prometheus.yml)
+              mountPath: /etc/prometheus
+      volumes: # Definizione delle sorgenti dei volumi disponibili per il Pod
+        - name: config # Collega la ConfigMap contenente la configurazione di scrape di Prometheus
+          configMap:
+            name: headlamp-obs-prometheus-configmap
+
+---
+apiVersion: v1 # api 
+kind: Service # tipo risorsa
+metadata:
+  name: headlamp-obs-prometheus-service # nome risorsa
+  namespace: obs # namespace
+spec:
+  # default: clusterIP, espone il Service solo su un IP interno raggiungibile dall'interno del cluster o tramite Route
+  selector:
+    app: prometheus # selezione: inoltra il traffico verso i Pod attivi con etichetta app: prometheus
+  ports: # Configurazione delle porte di rete
+    - port: 9090 # Porta esposta dal Service verso gli altri componenti del cluster
+      targetPort: 9090 # Porta del container in ascolto
+
+---
+apiVersion: networking.k8s.io/v1 # api
+kind: Ingress # tipo di risorsa
+metadata:
+  name: headlamp-obs-prometheus-ingress # nome risorsa
+  namespace: obs # namespace
+spec:
+  ingressClassName: traefik # controller di rete
+  rules:
+    - host: prometheus.formazionesou.com # nome dns
+      http:
+        paths:
+          - path: / # indica il percorso base dell'URL da intercettare
+            pathType: Prefix # - Prefix: accetta ogni richiesta (/api, /login...)
+                             # - Exact: errore 404
+            backend: # Destinazione a cui inoltrare il traffico
+              service:
+                name: headlamp-obs-prometheus-service
+                port:
+                  number: 9090

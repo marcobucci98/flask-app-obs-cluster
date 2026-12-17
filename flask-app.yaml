@@ -1,0 +1,96 @@
+---
+# namespace 
+apiVersion: v1 # api
+kind: Namespace # tipo risorsa
+metadata:
+  name: obs # namespace
+  labels:
+    kubernetes.io/metadata.name: obs
+
+---
+apiVersion: apps/v1 # api
+kind: Deployment # tipo di risorsa
+metadata:
+  name: flask-app-deployment # Nome Deployment
+  namespace: obs   # namespace
+  labels:
+    app: flask-app # Etichetta
+spec:
+  replicas: 3 # numero di repliche
+  selector:  # etichetta per il Deployment che individua i Pod da gestire
+    matchLabels:
+      app: flask-app
+  template: # Modello usato per creare ciascuno dei 3 Pod
+    metadata:
+      labels:
+        app: flask-app # Etichetta assegnata a ogni Pod (deve corrispondere a matchLabels sopra)
+    spec:
+      containers:
+        - name: flask-app-containers # Nome del container all'interno del Pod
+          image: marcobuccidev/hello-world-obs:0.1.0 # Immagine Docker da scaricare ed eseguire
+          ports:
+            - containerPort: 5000 # Porta di rete su cui l'applicazione Flask è in ascolto nel container
+          imagePullPolicy: Always # Forza il controllo/download dell'immagine aggiornata a ogni avvio del Pod
+          readinessProbe: # Sonda per la verifica se il container può iniziare a ricevere traffico
+            httpGet:
+              path: /
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe: # riavvia il container se l'applicazione si blocca
+            httpGet:
+              path: /
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources: # risorse minime e massime sulle risorse hardware del container 
+            requests: # Risorse minime
+              memory: "128Mi"
+              cpu: "100m"      
+            limits: # Risorse massime
+              memory: "256Mi"
+              cpu: "500m"
+
+---
+apiVersion: v1 # api
+kind: Service # tipo risorsa
+metadata:
+  name: flask-app-service # Nome Service (diventa anche il suo nome DNS interno: headlamp-obs-flask-app-service.obs.svc.cluster.local)
+  namespace: obs # namespace
+  labels:
+    app: flask-app # Etichette per raggruppare e filtrare il Service
+spec:
+  type: ClusterIP # Tipologia di esposizione del Service:
+                  # - ClusterIP (Predefinito): espone il Service solo su un IP interno raggiungibile dall'interno del cluster (perfetto dietro una Route).
+                  # - NodePort: apre una porta statica (es. 30000-32767) sull'indirizzo IP di ogni nodo fisico del cluster.
+                  # - LoadBalancer: richiede un bilanciatore di carico esterno al provider cloud (es. AWS ELB, MetalLB).
+                  # Criterio di selezione: instrada il traffico solo verso i Pod attivi (che passano la readinessProbe) con etichetta app: flask-app
+  selector:
+    app: flask-app
+  ports: # Configurazione delle porte di rete
+    - protocol: TCP # Protocollo di rete utilizzato (TCP o UDP)
+      port: 5000
+      targetPort: 5000 # Porta in ascolto del container 
+
+---
+apiVersion: networking.k8s.io/v1 # api
+kind: Ingress # tipo risorsa
+metadata:
+  name: flask-obs-ingress # nome risorsa
+  namespace: obs # namespace
+  labels:
+    app: flask-app # etichetta 
+spec:
+  ingressClassName: traefik # controller di rete
+  rules:
+    - host: formazionesou.com # nome dns
+      http:
+        paths:
+          - path: /
+            pathType: Prefix # - Prefix: accetta ogni richiesta (/api, /login...)
+                             # - Exact: errore 404
+            backend: # Destinazione a cui inoltrare il traffico
+              service:
+                name: flask-app-service
+                port:
+                  number: 5000

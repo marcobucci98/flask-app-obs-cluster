@@ -1,0 +1,205 @@
+---
+apiVersion: apps/v1 # api
+kind: Deployment # tipo risorsa
+metadata:
+  name: grafana-deployment # nome risorsa
+  namespace: obs # namespace
+spec:
+  replicas: 1 # repliche
+  selector: # collega questo Deployment ai Pod che hanno l'etichetta app: grafana
+    matchLabels:
+      app: grafana 
+  template:
+    metadata:
+      labels:
+        app: etichetta per il container
+    spec:
+      containers:
+        - name: grafana-container # nome containers
+          image: grafana/grafana:11.3.0 # immagine
+          ports: # Porta di rete su cui l'interfaccia web di Grafana è in ascolto
+            - containerPort: 3000
+          readinessProbe: # verifica l'endpoint /api/health per sapere quando Grafana è pronto a ricevere traffico
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe: # riavvia il container se il servizio web di Grafana smette di rispondere
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources: # risorse
+            requests: # risorse minime
+              memory: "256Mi"
+              cpu: "100m"
+            limits: # risorse massime
+              memory: "512Mi"
+              cpu: "500m"
+          env: # Variabili d'ambiente per le credenziali dell'utente
+            - name: GF_SECURITY_ADMIN_USER # Legge lo username in modo sicuro dal Secret
+              valueFrom:
+                secretKeyRef:
+                  name: headlamp-obs-grafana-credential-secret # secret
+                  key: GF_SECURITY_ADMIN_USER
+            - name: GF_SECURITY_ADMIN_PASSWORD # Legge la password in modo sicuro dal Secret
+              valueFrom:
+                secretKeyRef:
+                  name: headlamp-obs-grafana-credential-secret # secret
+                  key: GF_SECURITY_ADMIN_PASSWORD
+          volumeMounts:
+            - name: datasource # 
+              mountPath: /etc/grafana/provisioning/datasources
+            - name: provider
+              mountPath: /etc/grafana/provisioning/dashboards
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+      volumes:
+        - name: datasource # datasource configmap per la configurazione di prometheus
+          configMap:
+            name: grafana-datasource
+        - name: provider # configmap del dashboard provider
+          configMap:
+            name: grafana-dashboard-provider
+        - name: dashboards # configmap dashboard
+          configMap:
+            name: grafana-dashboards
+
+---
+apiVersion: v1 # api
+kind: Secret # tipo risorsa
+metadata:
+  name: 'headlamp-obs-grafana-credential-secret' # nome risorsa
+  namespace: obs # namespace
+type: Opaque # opaque: archivio generico di coppie chiave valore
+data:
+  GF_SECURITY_ADMIN_USER: YWRtaW4= # codifica in Base64
+  GF_SECURITY_ADMIN_PASSWORD: YWRtaW4= # codifica in Base64
+
+---
+apiVersion: networking.k8s.io/v1 # api
+kind: Ingress # tipo di risorsa
+metadata:
+  name: headlamp-obs-grafana-ingress # nome risorsa
+  namespace: obs # namespace
+spec:
+  ingressClassName: traefik # controller di rete
+  rules:
+    - host: grafana.formazionesou.com # nome dns
+      http:
+        paths:
+          - path: / # indica il percorso base dell'URL da intercettare
+            pathType: Prefix # - Prefix: accetta ogni richiesta (/api, /login...)
+                             # - Exact: errore 404
+            backend: # Destinazione a cui inoltrare il traffico
+              service:
+                name: grafana
+                port:
+                  number: 3000
+
+---
+apiVersion: v1 # api
+kind: Service # Tipo di risorsa
+metadata:
+  name: grafana # nome risorsa
+  namespace: obs # namespace
+spec:
+  selector: # inoltra il traffico verso i Pod attivi con etichetta app: grafana
+    app: grafana 
+  ports: # Configurazione delle porte di rete
+    - port: 3000 # Porta esposta dal Service
+      targetPort: 3000 # Porta del container in ascolto
+
+---
+apiVersion: v1 # api
+kind: ConfigMap # tipo risorsa
+metadata:
+  name: grafana-dashboards #nome risorsa
+  namespace: obs # namespace
+data:
+  flask-observability.json: |- # Nome del file JSON letto dal provider di Grafana per creare automaticamente la dashboard
+    {
+      "title": "Flask App Observability",
+      "uid": "flask-obs",
+      "schemaVersion": 39,
+      "refresh": "5s",
+      "time": {"from": "now-15m", "to": "now"},
+      "panels": [
+        {"id": 1, "type": "timeseries", "title": "Request rate (req/s per endpoint)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+         "targets": [{"refId": "A", "legendFormat": "{{http_target}}",
+           "expr": "sum by (http_target) (rate(http_server_duration_milliseconds_count[1m]))"}]},
+        {"id": 2, "type": "timeseries", "title": "HTTP errors (4xx / 5xx, req/s)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+         "targets": [
+           {"refId": "A", "legendFormat": "4xx",
+            "expr": "sum(rate(http_server_duration_milliseconds_count{http_status_code=~\"4..\"}[1m]))"},
+           {"refId": "B", "legendFormat": "5xx",
+            "expr": "sum(rate(http_server_duration_milliseconds_count{http_status_code=~\"5..\"}[1m]))"}]},
+        {"id": 3, "type": "timeseries", "title": "Request latency (p50 / p95 / p99)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []},
+         "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+         "targets": [
+           {"refId": "A", "legendFormat": "p50",
+            "expr": "histogram_quantile(0.50, sum by (le) (rate(http_server_duration_milliseconds_bucket[1m])))"},
+           {"refId": "B", "legendFormat": "p95",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_duration_milliseconds_bucket[1m])))"},
+           {"refId": "C", "legendFormat": "p99",
+            "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_duration_milliseconds_bucket[1m])))"}]},
+        {"id": 4, "type": "bargauge", "title": "Requests by endpoint (time range)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+         "options": {"orientation": "horizontal", "displayMode": "gradient"},
+         "targets": [{"refId": "A", "instant": true, "legendFormat": "{{http_target}} [{{http_status_code}}]",
+           "expr": "sum by (http_target, http_status_code) (increase(http_server_duration_milliseconds_count[$__range]))"}]},
+        {"id": 5, "type": "timeseries", "title": "Request rate per pod (req/s)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+         "targets": [{"refId": "A", "legendFormat": "{{k8s_pod_name}}",
+           "expr": "sum by (k8s_pod_name) (rate(http_server_duration_milliseconds_count[1m]))"}]},
+        {"id": 6, "type": "stat", "title": "Total TPS",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+         "targets": [{"refId": "A",
+           "expr": "sum(rate(http_server_duration_milliseconds_count[1m]))"}]}
+      ]
+    }
+
+---
+apiVersion: v1 # api
+kind: ConfigMap # tipo risorsa
+metadata:
+  name: grafana-dashboard-provider # nome risorsa
+  namespace: obs # namespace
+data:
+  provider.yaml: |
+    apiVersion: 1 # api
+    providers: # elenco sorgenti per le definizioni delle dashboard
+      - name: default # nome logico
+        type: file # tipo di sorgente, in questo caso come file
+        options:                            # grafana cercherà il file di configurazione della dashboard in questa cartella
+          path: /var/lib/grafana/dashboards # (cartella per la ConfigMap 'grafana-dashboards')
+
+---
+apiVersion: v1 # api
+kind: ConfigMap # tipo di risorsa
+metadata:
+  name: grafana-datasource # nome risorsa
+  namespace: obs # namespace
+data:
+  datasource.yaml: | # file di configurazione database
+    apiVersion: 1 # versione
+    datasources: # Elenco delle sorgenti dati
+      - name: Prometheus # Nome visibile nell'interfaccia grafica di Grafana
+        uid: prometheus # Identificativo univoco fisso 
+        type: prometheus # database da collegare
+        access: proxy # Modalità di connessione:
+                      # - proxy (Server): il server backend di Grafana interroga Prometheus per conto dell'utente.
+                      # - direct (Browser): il browser dell'utente prova a contattare direttamente l'URL di Prometheus.
+        url: http://headlamp-obs-prometheus-service.obs.svc.cluster.local:9090 # DNS interno del Service di Prometheus all'interno del cluster
+        isDefault: true # Imposta Prometheus come sorgente dati predefinita

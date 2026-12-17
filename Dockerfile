@@ -1,4 +1,4 @@
-# Assunzioni: app Flask in app.py, in ascolto su 0.0.0.0:5000, senza reloader/debug
+
 FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .

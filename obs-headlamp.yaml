@@ -90,7 +90,6 @@ spec:
           configMap:
             name: headlamp-flask-app-config-map
 
-
 ---
 apiVersion: v1 # api
 kind: PersistentVolumeClaim # tipo di risorsa
@@ -115,7 +114,6 @@ spec: # Modalità di accesso al disco (Access Modes):
   # Formato con cui il volume viene esposto al container:
   # Filesystem = montato come una normale directory (es. /home/data) anziché come dispositivo a blocchi grezzo
   volumeMode: Filesystem
-
 
 ---
 apiVersion: v1 # api 
@@ -154,7 +152,6 @@ spec:
       port: 5000
       targetPort: 5000 # Porta in ascolto del container 
 
-
 ---
 apiVersion: v1 # api
 kind: ConfigMap # Tipo di risorsa
@@ -188,7 +185,6 @@ data:
           receivers: [otlp]                  # Riceve via OTLP (4317/4318)
           processors: [batch]                # Impacchetta i dati in lotti
           exporters: [prometheus, debug]     # Li espone su :8889 per Prometheus e li scrive nei log
-
 
 ---
 apiVersion: apps/v1 # api
@@ -246,7 +242,6 @@ spec:
         - name: config # Collega la ConfigMap contenente la pipeline di configurazione del Collector
           configMap:
             name: headlamp-otel-collector-configmap
-
 
 ---
 apiVersion: v1 # api 
@@ -508,7 +503,6 @@ spec:
       targetPort: 3000 # Porta del container in ascolto
 
 
-
 ---
 apiVersion: networking.k8s.io/v1 # api
 kind: Ingress # tipo di risorsa
@@ -532,7 +526,7 @@ spec:
 
 ---
 apiVersion: networking.k8s.io/v1 # api
-kind: Ingress #tipo di risorsa
+kind: Ingress # tipo di risorsa
 metadata:
   name: headlamp-obs-prometheus-ingress # nome risorsa
   namespace: obs # namespace
@@ -677,7 +671,7 @@ spec:
     limits.memory: 4Gi         # Tetto massimo assoluto di RAM (4 GB)
 
     # Limiti sullo storage
-    requests.storage: 5Gi      # Spazio disco totale massimo per tutti i PVC
+    requests.storage: 5Gi       # Spazio disco totale massimo per tutti i PVC
     persistentvolumeclaims: "3" # Numero massimo di PVC nel namespace
 
     # Limiti sul numero di oggetti creabili

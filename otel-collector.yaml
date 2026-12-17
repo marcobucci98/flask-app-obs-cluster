@@ -1,0 +1,112 @@
+---
+apiVersion: apps/v1 # api
+kind: Deployment # Tipo di risorsa
+metadata:
+  name: otel-collector-deployment # Nome del Deployment
+  namespace: obs # namespace
+spec:
+  replicas: 1 # numero di repliche
+  selector:   # selezione: collega questo Deployment ai Pod che hanno l'etichetta app: otel-collector 
+    matchLabels:
+      app: otel-collector
+  template: # Modello usato per creare il Pod del Collector
+    metadata:
+      labels:
+        app: otel-collector # Etichetta assegnata al Pod (deve corrispondere a matchLabels sopra e al selector del Service)
+    spec:
+      containers:
+        - name: otel-collector-container # Nome del container all'interno del Pod
+          image: otel/opentelemetry-collector-contrib:0.166.0 # immagine 
+          args: # Argomenti passati all'avvio del processo nel container:
+                # indica al Collector di caricare il file di configurazione montato dalla ConfigMap
+            - --config=/etc/otel/config.yaml
+          ports: # Porte di rete esposte dal container
+            - containerPort: 4317 # Porta per ricevere dati di telemetria tramite protocollo gRPC
+              name: otlp-grpc
+            - containerPort: 4318 # Porta per ricevere dati di telemetria tramite protocollo HTTP (usata dalla tua app Flask)
+              name: otlp-http
+            - containerPort: 8889 # Porta su cui l'exporter Prometheus espone le metriche raccolte
+              name: prom
+          readinessProbe: # verifica che l'endpoint /metrics risponda prima di accettare traffico
+            httpGet:
+              path: /metrics
+              port: 8889
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe: # riavvia il container se il server metriche smette di rispondere
+            httpGet:
+              path: /metrics
+              port: 8889
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          # risorse minime e massime 
+          resources: # risorse minime
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits: # risorse massime
+              memory: "256Mi"
+              cpu: "500m"
+          volumeMounts: # montaggio volumi
+            - name: config # Monta il contenuto della ConfigMap dentro la cartella /etc/otel (creando /etc/otel/config.yaml)
+              mountPath: /etc/otel
+      volumes: # Definizione delle sorgenti dei volumi
+        - name: config # Collega la ConfigMap contenente la pipeline di configurazione del Collector
+          configMap:
+            name: otel-collector-configmap
+
+---
+apiVersion: v1 # api
+kind: ConfigMap # Tipo di risorsa
+metadata:
+  name: otel-collector-configmap # Nome ConfigMap (montata poi nel Deployment del Collector)
+  namespace: obs # namespace
+data:
+  config.yaml: | # file montato nel container
+    receivers: # 1. RECEIVERS: definisce come il Collector riceve i dati di telemetria dalle applicazioni
+      otlp: # Ricevitore standard OpenTelemetry Protocol (OTLP)
+        protocols:
+          grpc: # Abilita l'ascolto su gRPC (porta standard 4317) su tutte le interfacce di rete
+            endpoint: 0.0.0.0:4317
+          http: # Abilita l'ascolto su HTTP/Protobuf (porta standard 4318, usata dalla tua app Flask)
+            endpoint: 0.0.0.0:4318
+
+    processors: # 2. PROCESSORS: elabora, filtra/raggruppa i dati prima di spedirli verso l'esterno
+      batch: {} # Raggruppa le metriche in lotti (batch) per ridurre il numero di richieste e ottimizzare la rete
+
+    exporters: # 3. EXPORTERS: definisce dove e in quale formato inviare o esporre i dati elaborati
+      prometheus: # Esportatore Prometheus: apre un server HTTP interno da cui Prometheus può leggere (scrape) le metriche
+        endpoint: 0.0.0.0:8889
+        resource_constant_labels: # Converte tutti gli attributi della risorsa (es. k8s.pod.name) in etichette (label) Prometheus
+          included: ["*"]
+      debug: # Esportatore Debug: stampa i dati ricevuti direttamente nei log del Pod Collector per verifica/troubleshooting
+        verbosity: detailed # Livello massimo di dettaglio nei log (mostra metadati, attributi e valori delle singole metriche)
+
+    service: # 4. SERVICE: collega insieme Receivers, Processors ed Exporters per attivare i flussi (Pipelines)
+      pipelines:
+        metrics: # Pipeline dedicata alle Metriche (altre opzioni possibili sarebbero 'traces' e 'logs')
+          receivers: [otlp]                  # Riceve via OTLP (4317/4318)
+          processors: [batch]                # Impacchetta i dati in lotti
+          exporters: [prometheus, debug]     # Li espone su :8889 per Prometheus e li scrive nei log
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector-service # Nome DNS interno: otel-collector-service.obs.svc.cluster.local
+  namespace: obs
+  labels:
+    app: otel-collector
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-collector
+  ports:
+  - name: otlp-grpc
+    protocol: TCP
+    port: 4317
+    targetPort: 4317
+  - name: otlp-http
+    protocol: TCP
+    port: 4318
+    targetPort: 4318
