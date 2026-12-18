@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: otel-collector-container # Nome del container all'interno del Pod
-          image: otel/opentelemetry-collector-contrib:0.166.0 # immagine 
+          image: otel/opentelemetry-collector-contrib:latest # immagine 
           args: # Argomenti passati all'avvio del processo nel container:
                 # indica al Collector di caricare il file di configurazione montato dalla ConfigMap
             - --config=/etc/otel/config.yaml
@@ -86,7 +86,7 @@ data:
       pipelines:
         metrics: # Pipeline dedicata alle Metriche (altre opzioni possibili sarebbero 'traces' e 'logs')
           receivers: [otlp]                  # Riceve via OTLP (4317/4318)
-          processors: [batch]                # Impacchetta i dati in lotti
+          processors: [batch]                # Impacchetta i dati
           exporters: [prometheus, debug]     # Li espone su :8889 per Prometheus e li scrive nei log
 
 ---
@@ -110,3 +110,6 @@ spec:
     protocol: TCP
     port: 4318
     targetPort: 4318
+  - name: prom 
+    protocol: TCP
+    port: 8889
