@@ -1,0 +1,298 @@
+# =============================================================================
+# NAMESPACE
+# =============================================================================
+namespace:
+  kind: Namespace
+  name: obs
+
+# =============================================================================
+# FLASK APP DEPLOYMENT
+# =============================================================================
+deployment:
+  kind: Deployment
+  name: flask-app-deployment
+  namespace: obs
+  labels:
+    app: flask-app
+  spec:
+    replicas: 3
+    containers:
+      name: headlamp-obs-flask-app-containers
+      image: marcobuccidev/flask-app-obs:0.1.0
+      imagePullPolicy: Always
+      ports:
+        containerPort: 5000
+      env:
+        otel_exporter_metrics:
+          value: otlp
+        pod_name:
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        otel_service_name:
+          value: flask-app
+        otel_exporter_otlp_endpoint:
+          value: http://headlamp-otel-collector-service.obs.svc.cluster.local:4318
+        otel_exporter_otlp_protocol:
+          value: http/protobuf
+        otel_resource_attributes:
+          value: k8s.pod.name=$(MY_POD_NAME)
+      readinessProbe:
+        port: 5000
+        initialDelaySeconds: 5
+        periodSeconds: 10
+      livenessProbe:
+        port: 5000
+        initialDelaySeconds: 15
+        periodSeconds: 20
+      resources:
+        requests:
+          memory: 128Mi
+          cpu: 100m
+        limits:
+          memory: 256Mi
+          cpu: 500m
+      volumeMounts:
+        mount_persistent_volume:
+          mountPath: /home/data
+        mount_configmap:
+          mountPath: /home/appuser/nome-cartella/testo.txt
+          subPath: testo.txt
+    volumes:
+      persistentVolumeClaim:
+        claimName: headlamp-flask-app-volume-claim
+      configMap:
+        name: headlamp-flask-app-config-map
+
+# =============================================================================
+# PVC
+# =============================================================================
+pvc:
+  kind: PersistentVolumeClaim
+  name: headlamp-flask-app-volume-claim
+  resources:
+    storage: 1Gi
+  storageClassName: standard
+  volumeMode: Filesystem
+
+# =============================================================================
+# CONFIGMAP (usato per Flask app e per OTel Collector)
+# =============================================================================
+configmap:
+  kind: ConfigMap
+  name: headlamp-flask-app-config-map
+  immutable: false
+
+# =============================================================================
+# SERVICE (generico, riutilizzato da Flask, OTel, Prometheus, Grafana)
+# =============================================================================
+service:
+  kind: Service
+  name: headlamp-obs-flask-app-service
+  spec:
+    type: ClusterIP
+
+# =============================================================================
+# OTEL COLLECTOR
+# =============================================================================
+otelcollectorconfigmap:
+  name: headlamp-otel-collector-configmap
+
+otelcollectordeployment:
+  name: headlamp-otel-collector-deployment
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app: otel-collector
+    containers:
+      image: otel/opentelemetry-collector-contrib:0.166.0
+      readinessprobe:
+        httpGet:
+          path: /metrics
+          port: 8889
+        initialDelaySeconds: 5
+        periodSeconds: 10
+      livenessProbe:
+        httpGet:
+          path: /metrics
+          port: 8889
+        initialDelaySeconds: 15
+        periodSeconds: 20
+      resources:
+        requests:
+          memory: 128Mi
+          cpu: 100m
+        limits:
+          memory: 256Mi
+          cpu: 500m
+      volumeMounts:
+        mounthPath: /etc/otel
+    volumes:
+      configmap:
+        name: headlamp-otel-collector-configmap
+
+otelcollectorservice:
+  name: headlamp-otel-collector-service
+
+# =============================================================================
+# PROMETHEUS
+# =============================================================================
+prometheusconfigmap:
+  name: headlamp-obs-prometheus-configmap
+
+prometheusdeployment:
+  name: headlamp-obs-prometheus-deployment
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app: prometheus
+    containers:
+      image: prom/prometheus:latest
+      ports:
+        containerPort: 9090
+      readinessProbe:
+        httpGet:
+          path: /-/ready
+          port: 9090
+        initialDelaySeconds: 10
+        periodSeconds: 10
+      livenessProbe:
+        httpGet:
+          path: /-/healthy
+          port: 9090
+        initialDelaySeconds: 20
+        periodSeconds: 20
+      resources:
+        requests:
+          memory: 256Mi
+          cpu: 100m
+        limits:
+          memory: 512Mi
+          cpu: 1000m
+      volumeMounts:
+        mountPath: /etc/prometheus
+    volumes:
+      configMap:
+        name: headlamp-obs-prometheus-configmap
+
+prometheusservice:
+  name: headlamp-obs-prometheus-service
+  ports:
+    targetPort: 9090
+
+# =============================================================================
+# GRAFANA — ConfigMap
+# =============================================================================
+grafanadatasource:
+  name: grafana-datasource
+
+grafanadashboardprovider:
+  name: grafana-dashboard-provider
+
+grafanadashboards:
+  name: grafana-dashboards
+
+# =============================================================================
+# GRAFANA — Deployment
+# =============================================================================
+grafanadeployment:
+  # ATTENZIONE: nel template è usato come `name: {{ .Values.grafanadeployment.kind }}`
+  # quindi qui va il NOME del deployment, non il "kind"
+  kind: grafana
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app: grafana
+    containers:
+      image: grafana/grafana:11.3.0
+    readinessProbe:
+      httpGet:
+        path: /api/health
+        port: 3000
+      initialDelaySeconds: 10
+      periodSeconds: 10
+    livenessProbe:
+      httpGet:
+        path: /api/health
+        port: 3000
+      initialDelaySeconds: 20
+      periodSeconds: 20
+    resources:
+      requests:
+        memory: 256Mi
+        cpu: 100m
+      limits:
+        memory: 512Mi
+        cpu: 500m
+    secretKeyRef:
+      name: headlamp-obs-grafana-credential-secret
+      key: GF_SECURITY_ADMIN_USER
+      grafana_admin_password_key:
+        key: GF_SECURITY_ADMIN_PASSWORD
+    volumeMounts:
+      datasource_mounthpath: /etc/grafana/provisioning/datasources
+      provider_mounthpath: /etc/grafana/provisioning/dashboards
+      dashboards_mountpath: /var/lib/grafana/dashboards
+    volumes:
+      grafana_datasource_volumes: grafana-datasource
+      grafana_dashboard_provider_volumes: grafana-dashboard-provider
+      grafana_dashboard_provider: grafana-dashboards
+
+grafanaservice:
+  name: grafana
+  ports:
+    targetPort: 3000
+
+grafanasecret:
+  kind: Secret
+  name: headlamp-obs-grafana-credential-secret
+  type: Opaque
+
+# =============================================================================
+# INGRESS
+# =============================================================================
+grafanaingress:
+  kind: Ingress
+  name: headlamp-obs-grafana-ingress
+  spec:
+    ingressClassName: traefik
+    host: grafana.formazionesou.com
+
+prometheusingress:
+  name: headlamp-obs-prometheus-ingress
+  spec:
+    host: prometheus.formazionesou.com
+
+flaskappobsingress:
+  name: headlamp-flask-obs-ingress
+  spec:
+    host: formazionesou.com
+
+# =============================================================================
+# RBAC
+# =============================================================================
+serviceaccount:
+  kind: ServiceAccount
+  name: obsserviceaccount
+  namespace: obs
+
+role:
+  kind: Role
+  name: obsRole
+
+rolebinding:
+  kind: RoleBinding
+  name: obsRoleBinding
+  subject_name: obsserviceaccount
+
+
+spec:
+  selector:
+    app: otel-collector
+  ports:
+    otlp_grpc_port: 4317
+    otlp_http_port: 4318
+    prom: 8889

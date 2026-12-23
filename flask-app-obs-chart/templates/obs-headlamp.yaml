@@ -1,0 +1,607 @@
+---
+apiVersion: v1
+kind: {{ .Values.namespace.kind }}
+metadata:
+  name: {{ .Values.namespace.name }}
+  labels:
+    kubernetes.io/metadata.name: obs
+
+---
+apiVersion: apps/v1
+kind: {{ .Values.deployment.kind }}
+metadata:
+  name: {{ .Values.deployment.name }}
+  namespace: {{ .Values.deployment.namespace }}
+  labels:
+    app: {{ .Values.deployment.labels.app }}
+spec:
+  replicas: {{ .Values.deployment.spec.replicas }}
+  selector:
+    matchLabels:
+      app: {{ .Values.deployment.labels.app }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.deployment.labels.app }}
+    spec:
+      containers:
+        - name: {{ .Values.deployment.spec.containers.name }}
+          image: {{ .Values.deployment.spec.containers.image }}
+          ports:
+            - containerPort: {{ .Values.deployment.spec.containers.ports.containerPort }}
+          env:
+            - name: OTEL_METRICS_EXPORTER
+              value: {{ .Values.deployment.spec.containers.env.otel_exporter_metrics.value }}
+            - name: MY_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: {{ .Values.deployment.spec.containers.env.pod_name.valueFrom.fieldRef.fieldPath }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.deployment.spec.containers.env.otel_service_name.value }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.deployment.spec.containers.env.otel_exporter_otlp_endpoint.value }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: {{ .Values.deployment.spec.containers.env.otel_exporter_otlp_protocol.value }}
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: {{ .Values.deployment.spec.containers.env.otel_resource_attributes.value }}
+          imagePullPolicy: {{ .Values.deployment.spec.containers.imagePullPolicy }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: {{ .Values.deployment.spec.containers.readinessProbe.port }}
+            initialDelaySeconds: {{ .Values.deployment.spec.containers.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.deployment.spec.containers.readinessProbe.periodSeconds }}
+          livenessProbe:
+            httpGet:
+              path: /
+              port: {{ .Values.deployment.spec.containers.livenessProbe.port }}
+            initialDelaySeconds: {{ .Values.deployment.spec.containers.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.deployment.spec.containers.livenessProbe.periodSeconds }}
+          resources:
+            requests:
+              memory: {{ .Values.deployment.spec.containers.resources.requests.memory }}
+              cpu: {{ .Values.deployment.spec.containers.resources.requests.cpu }}
+            limits:
+              memory: {{ .Values.deployment.spec.containers.resources.limits.memory }}
+              cpu: {{ .Values.deployment.spec.containers.resources.limits.cpu }}
+          lifecycle:
+            postStart:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - mkdir -p /home/appuser/nome-cartella
+          volumeMounts:
+            - name: persistent-volume
+              mountPath: {{ .Values.deployment.spec.containers.volumeMounts.mount_persistent_volume.mountPath }}
+            - name: configmap
+              mountPath: {{ .Values.deployment.spec.containers.volumeMounts.mount_configmap.mountPath }}
+              subPath: {{ .Values.deployment.spec.containers.volumeMounts.mount_configmap.subPath }}
+      volumes:
+        - name: persistent-volume
+          persistentVolumeClaim:
+            claimName: {{ .Values.deployment.spec.volumes.persistentVolumeClaim.claimName }}
+        - name: configmap
+          configMap:
+            name: {{ .Values.deployment.spec.volumes.configMap.name }}
+
+---
+apiVersion: v1
+kind: {{ .Values.pvc.kind }}
+metadata:
+  name: {{ .Values.pvc.name }}
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    app: {{ .Values.deployment.labels.app }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.pvc.resources.storage }}
+  storageClassName: {{ .Values.pvc.storageClassName }}
+  volumeMode: {{ .Values.pvc.volumeMode }}
+
+---
+apiVersion: v1
+kind: {{ .Values.configmap.kind }}
+metadata:
+  name: {{ .Values.configmap.name }}
+  namespace: {{ .Values.namespace.name }}
+data:
+  testo.txt: |-
+    configmap
+    configmap
+    configmap
+binaryData: {}
+immutable: {{ .Values.configmap.immutable }}
+
+---
+apiVersion: v1
+kind: {{ .Values.service.kind }}
+metadata:
+  name: {{ .Values.service.name }}
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    app: {{ .Values.deployment.labels.app }}
+spec:
+  type: {{ .Values.service.spec.type }}
+  selector:
+    app: {{ .Values.deployment.labels.app }}
+  ports:
+    - protocol: TCP
+      port: {{ .Values.deployment.spec.containers.ports.containerPort }}
+      targetPort: {{ .Values.deployment.spec.containers.ports.containerPort }}
+
+---
+apiVersion: v1
+kind: {{ .Values.configmap.kind }}
+metadata:
+  name: {{ .Values.otelcollectorconfigmap.name }}
+  namespace: {{ .Values.namespace.name }}
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+    processors:
+      batch: {}
+    exporters:
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        resource_constant_labels:
+          included: ["*"]
+      debug:
+        verbosity: detailed
+    service:
+      pipelines:
+        metrics:
+          receivers: [otlp]
+          processors: [batch]
+          exporters: [prometheus, debug]
+
+---
+apiVersion: apps/v1
+kind: {{ .Values.deployment.kind }}
+metadata:
+  name: {{ .Values.otelcollectordeployment.name }} 
+  namespace: {{ .Values.namespace.name }}
+spec:
+  replicas: {{ .Values.otelcollectordeployment.spec.replicas }} 
+  selector:
+    matchLabels:
+      app: {{ .Values.otelcollectordeployment.spec.selector.matchLabels.app }} 
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.otelcollectordeployment.spec.selector.matchLabels.app }} 
+    spec:
+      containers:
+        - name: headlamp-obs-otel-collector-conteiner
+          image: {{ .Values.otelcollectordeployment.spec.containers.image }}
+          args:
+            - --config=/etc/otel/config.yaml
+          ports:
+            - containerPort: 4317
+              name: otlp-grpc
+            - containerPort: 4318
+              name: otlp-http
+            - containerPort: 8889
+              name: prom
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.otelcollectordeployment.spec.containers.readinessprobe.httpGet.path }}
+              port: {{ .Values.otelcollectordeployment.spec.containers.readinessprobe.httpGet.port }}
+            initialDelaySeconds: {{ .Values.otelcollectordeployment.spec.containers.readinessprobe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.otelcollectordeployment.spec.containers.readinessprobe.periodSeconds }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.otelcollectordeployment.spec.containers.livenessProbe.httpGet.path }}
+              port: {{ .Values.otelcollectordeployment.spec.containers.livenessProbe.httpGet.port }}
+            initialDelaySeconds: {{ .Values.otelcollectordeployment.spec.containers.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.otelcollectordeployment.spec.containers.livenessProbe.periodSeconds }}
+          resources:
+            requests:
+              memory: {{ .Values.otelcollectordeployment.spec.containers.resources.requests.memory }}
+              cpu: {{ .Values.otelcollectordeployment.spec.containers.resources.requests.cpu }}
+            limits:
+              memory: {{ .Values.otelcollectordeployment.spec.containers.resources.limits.memory }}
+              cpu: {{ .Values.otelcollectordeployment.spec.containers.resources.limits.cpu }}
+          volumeMounts:
+            - name: config
+              mountPath: {{ .Values.otelcollectordeployment.spec.containers.volumeMounts.mounthPath }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Values.otelcollectordeployment.spec.volumes.configmap.name }}
+
+---
+apiVersion: v1
+kind: {{ .Values.service.kind }}
+metadata:
+  name: {{ .Values.otelcollectorservice.name }}
+  namespace: {{ .Values.namespace.name }}
+spec:
+  selector:
+    app: {{ .Values.spec.selector.app }}
+  ports:
+    - name: otlp-grpc
+      port: {{ .Values.spec.ports.otlp_grpc_port }}
+      targetPort: {{ .Values.spec.ports.otlp_grpc_port }}
+    - name: otlp-http
+      port: {{ .Values.spec.ports.otlp_http_port }}
+      targetPort: {{ .Values.spec.ports.otlp_http_port }}
+    - name: prom
+      port: {{ .Values.spec.ports.prom }}
+      targetPort: {{ .Values.spec.ports.prom }}
+
+---
+apiVersion: v1
+kind: {{ .Values.configmap.kind }}
+metadata:
+  name: {{ .Values.prometheusconfigmap.name }}
+  namespace: {{ .Values.namespace.name }}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+    scrape_configs:
+      - job_name: otel-collector
+        static_configs:
+          - targets: ["headlamp-otel-collector-service:8889"]
+
+---
+apiVersion: apps/v1
+kind: {{ .Values.deployment.kind }}
+metadata:
+  name: {{ .Values.prometheusdeployment.name }}
+  namespace: {{ .Values.namespace.name }}
+spec:
+  replicas: {{ .Values.prometheusdeployment.spec.replicas }}
+  selector:
+    matchLabels:
+      app: {{ .Values.prometheusdeployment.spec.selector.matchLabels.app }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.prometheusdeployment.spec.selector.matchLabels.app }}
+    spec:
+      containers:
+        - name: headlamp-obs-prometheus-containers
+          image: {{ .Values.prometheusdeployment.spec.containers.image }}
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+          ports:
+            - containerPort: {{ .Values.prometheusdeployment.spec.containers.ports.containerPort }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.prometheusdeployment.spec.containers.readinessProbe.httpGet.path }}
+              port: {{ .Values.prometheusdeployment.spec.containers.readinessProbe.httpGet.port }}
+            initialDelaySeconds: {{ .Values.prometheusdeployment.spec.containers.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.prometheusdeployment.spec.containers.readinessProbe.periodSeconds }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.prometheusdeployment.spec.containers.livenessProbe.httpGet.path }}
+              port: {{ .Values.prometheusdeployment.spec.containers.livenessProbe.httpGet.port }}
+            initialDelaySeconds: {{ .Values.prometheusdeployment.spec.containers.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.prometheusdeployment.spec.containers.livenessProbe.periodSeconds }}
+          resources:
+            requests:
+              memory: {{ .Values.prometheusdeployment.spec.containers.resources.requests.memory }}
+              cpu: {{ .Values.prometheusdeployment.spec.containers.resources.requests.cpu }}
+            limits:
+              memory: {{ .Values.prometheusdeployment.spec.containers.resources.limits.memory }}
+              cpu: {{ .Values.prometheusdeployment.spec.containers.resources.limits.cpu }}
+          volumeMounts:
+            - name: config
+              mountPath: {{ .Values.prometheusdeployment.spec.containers.volumeMounts.mountPath }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Values.prometheusdeployment.spec.volumes.configMap.name }}
+
+---
+apiVersion: v1
+kind: {{ .Values.service.kind }}
+metadata:
+  name: {{ .Values.prometheusservice.name }}
+  namespace: {{ .Values.namespace.name }}
+spec:
+  selector:
+    app: {{ .Values.prometheusdeployment.spec.selector.matchLabels.app }}
+  ports:
+    - port: 9090
+      targetPort: {{ .Values.prometheusservice.ports.targetPort }}
+
+---
+apiVersion: v1
+kind: {{ .Values.configmap.kind }}
+metadata:
+  name: {{ .Values.grafanadatasource.name }}
+  namespace: {{ .Values.namespace.name }}
+data:
+  datasource.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://headlamp-obs-prometheus-service.obs.svc.cluster.local:9090
+        isDefault: true
+
+---
+apiVersion: v1
+kind: {{ .Values.configmap.kind }}
+metadata:
+  name: {{ .Values.grafanadashboardprovider.name }}
+  namespace: {{ .Values.namespace.name }}
+data:
+  provider.yaml: |
+    apiVersion: 1
+    providers:
+      - name: default
+        type: file
+        options:
+          path: /var/lib/grafana/dashboards
+
+---
+apiVersion: v1
+kind: {{ .Values.configmap.kind }}
+metadata:
+  name: {{ .Values.grafanadashboards.name }}
+  namespace: {{ .Values.namespace.name }}
+data:
+  flask-observability.json: |-
+    {
+      "title": "Flask App Observability",
+      "uid": "flask-obs",
+      "schemaVersion": 39,
+      "refresh": "5s",
+      "time": {"from": "now-15m", "to": "now"},
+      "panels": [
+        {"id": 1, "type": "timeseries", "title": "Request rate (req/s per endpoint)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+         "targets": [{"refId": "A", "legendFormat": "{{"{{http_target}}"}}",
+           "expr": "sum by (http_target) (rate(http_server_duration_milliseconds_count[1m]))"}]},
+        {"id": 2, "type": "timeseries", "title": "HTTP errors (4xx / 5xx, req/s)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+         "targets": [
+           {"refId": "A", "legendFormat": "4xx",
+            "expr": "sum(rate(http_server_duration_milliseconds_count{http_status_code=~\"4..\"}[1m]))"},
+           {"refId": "B", "legendFormat": "5xx",
+            "expr": "sum(rate(http_server_duration_milliseconds_count{http_status_code=~\"5..\"}[1m]))"}]},
+        {"id": 3, "type": "timeseries", "title": "Request latency (p50 / p95 / p99)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []},
+         "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+         "targets": [
+           {"refId": "A", "legendFormat": "p50",
+            "expr": "histogram_quantile(0.50, sum by (le) (rate(http_server_duration_milliseconds_bucket[1m])))"},
+           {"refId": "B", "legendFormat": "p95",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_duration_milliseconds_bucket[1m])))"},
+           {"refId": "C", "legendFormat": "p99",
+            "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_duration_milliseconds_bucket[1m])))"}]},
+        {"id": 4, "type": "bargauge", "title": "Requests by endpoint (time range)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+         "options": {"orientation": "horizontal", "displayMode": "gradient"},
+         "targets": [{"refId": "A", "instant": true, "legendFormat": "{{"{{http_target}}"}}" ["{{"{{http_status_code}}"}}"]",
+           "expr": "sum by (http_target, http_status_code) (increase(http_server_duration_milliseconds_count[$__range]))"}]},
+        {"id": 5, "type": "timeseries", "title": "Request rate per pod (req/s)",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+         "targets": [{"refId": "A", "legendFormat": "{{"{{k8s_pod_name}}"}}",
+           "expr": "sum by (k8s_pod_name) (rate(http_server_duration_milliseconds_count[1m]))"}]},
+        {"id": 6, "type": "stat", "title": "Total TPS",
+         "datasource": {"type": "prometheus", "uid": "prometheus"},
+         "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+         "targets": [{"refId": "A",
+           "expr": "sum(rate(http_server_duration_milliseconds_count[1m]))"}]}
+      ]
+    }
+
+---
+apiVersion: apps/v1
+kind: {{ .Values.deployment.kind }}
+metadata:
+  name: {{ .Values.grafanadeployment.kind }}
+  namespace: {{ .Values.namespace.name }}
+spec:
+  replicas: {{ .Values.grafanadeployment.spec.replicas }}
+  selector:
+    matchLabels:
+      app: {{ .Values.grafanadeployment.spec.selector.matchLabels.app }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.grafanadeployment.spec.selector.matchLabels.app }}
+    spec:
+      containers:
+        - name: grafana
+          image: {{ .Values.grafanadeployment.spec.containers.image }}
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.grafanadeployment.spec.readinessProbe.httpGet.path }}
+              port: {{ .Values.grafanadeployment.spec.readinessProbe.httpGet.port }}
+            initialDelaySeconds: {{ .Values.grafanadeployment.spec.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.grafanadeployment.spec.readinessProbe.periodSeconds }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.grafanadeployment.spec.livenessProbe.httpGet.path }}
+              port: {{ .Values.grafanadeployment.spec.livenessProbe.httpGet.port }}
+            initialDelaySeconds: {{ .Values.grafanadeployment.spec.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.grafanadeployment.spec.livenessProbe.periodSeconds }}
+          resources:
+            requests:
+              memory: {{ .Values.grafanadeployment.spec.resources.requests.cpu }}
+              cpu: {{ .Values.grafanadeployment.spec.resources.requests.cpu }}
+            limits:
+              memory: {{ .Values.grafanadeployment.spec.resources.limits.memory }}
+              cpu: {{ .Values.grafanadeployment.spec.resources.limits.cpu }}
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.grafanadeployment.spec.secretKeyRef.name }}
+                  key: {{ .Values.grafanadeployment.spec.secretKeyRef.key }}
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.grafanadeployment.spec.secretKeyRef.name }}
+                  key: {{ .Values.grafanadeployment.spec.secretKeyRef.grafana_admin_password_key.key }}
+          volumeMounts:
+            - name: datasource
+              mountPath: {{ .Values.grafanadeployment.spec.volumeMounts.datasource_mounthpath }}
+            - name: provider
+              mountPath: {{ .Values.grafanadeployment.spec.volumeMounts.provider_mounthpath }}
+            - name: dashboards
+              mountPath: {{ .Values.grafanadeployment.spec.volumeMounts.dashboards_mountpath }}
+      volumes:
+        - name: datasource
+          configMap:
+            name: {{ .Values.grafanadeployment.spec.volumes.grafana_datasource_volumes }}
+        - name: provider
+          configMap:
+            name: {{ .Values.grafanadeployment.spec.volumes.grafana_dashboard_provider_volumes }}
+        - name: dashboards
+          configMap:
+            name: {{ .Values.grafanadeployment.spec.volumes.grafana_dashboard_provider }}
+
+---
+apiVersion: v1
+kind: {{ .Values.service.kind }}
+metadata:
+  name: {{ .Values.grafanaservice.name }}
+  namespace: {{ .Values.namespace.name }}
+spec:
+  selector:
+    app: {{ .Values.grafanadeployment.spec.selector.matchLabels.app }}
+  ports:
+    - port: 3000
+      targetPort: {{ .Values.grafanaservice.ports.targetPort }}
+
+---
+apiVersion: networking.k8s.io/v1
+kind: {{ .Values.grafanaingress.kind }}
+metadata:
+  name: {{ .Values.grafanaingress.name }}
+  namespace: {{ .Values.namespace.name }}
+spec:
+  ingressClassName: {{ .Values.grafanaingress.spec.ingressClassName }}
+  rules:
+    - host: {{ .Values.grafanaingress.spec.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Values.grafanaservice.name }}
+                port:
+                  number: {{ .Values.grafanaservice.ports.targetPort }}
+
+---
+apiVersion: networking.k8s.io/v1
+kind: {{ .Values.grafanaingress.kind }}
+metadata:
+  name: {{ .Values.prometheusingress.name }}
+  namespace: {{ .Values.namespace.name }}
+spec:
+  ingressClassName: {{ .Values.grafanaingress.spec.ingressClassName }}
+  rules:
+    - host: {{ .Values.prometheusingress.spec.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Values.prometheusservice.name }}
+                port:
+                  number: {{ .Values.prometheusservice.ports.targetPort }}
+
+---
+apiVersion: networking.k8s.io/v1
+kind: {{ .Values.grafanaingress.kind }}
+metadata:
+  name: {{ .Values.flaskappobsingress.name }}
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    app: {{ .Values.deployment.labels.app }}
+spec:
+  ingressClassName: {{ .Values.grafanaingress.spec.ingressClassName }}
+  rules:
+    - host: {{ .Values.flaskappobsingress.spec.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Values.service.name }}
+                port:
+                  number: {{ .Values.deployment.spec.containers.ports.containerPort }}
+
+---
+apiVersion: v1
+kind: {{ .Values.serviceaccount.kind }}
+metadata:
+  name: {{ .Values.serviceaccount.name }}
+  namespace: {{ .Values.serviceaccount.namespace }}
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ .Values.role.kind }}
+metadata:
+  name: {{ .Values.role.name }}
+  namespace: {{ .Values.namespace.name }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ .Values.rolebinding.kind }}
+metadata:
+  name: {{ .Values.rolebinding.name }}
+  namespace: {{ .Values.namespace.name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.rolebinding.subject_name }}
+    namespace: {{ .Values.namespace.name }}
+roleRef:
+  kind: {{ .Values.role.kind }}
+  name: {{ .Values.role.name }}
+  apiGroup: rbac.authorization.k8s.io
+
+---
+apiVersion: v1
+kind: {{ .Values.grafanasecret.kind }}
+metadata:
+  name: {{ .Values.grafanasecret.name }}
+  namespace: {{ .Values.namespace.name }} 
+type: {{ .Values.grafanasecret.type }}
+data:
+  GF_SECURITY_ADMIN_USER: YWRtaW4=
+  GF_SECURITY_ADMIN_PASSWORD: YWRtaW4=
+
+
+
+
+
