@@ -132,6 +132,13 @@ immutable: false # Controlla se la ConfigMap può essere modificata dopo la crea
                  # - true: blocca ogni modifica (migliora le prestazioni del cluster evitando controlli continui sui Pod)
 
 ---
+# Service: fornisce un punto di accesso stabile e un indirizzo IP fisso a un gruppo di Pod.
+# - Fornisce un IP e un nome DNS stabili. Assegna al gruppo di Pod un indirizzo IP interno (ClusterIP) e un nome DNS che non cambiano mai, anche se i Pod vengono sostituiti.
+# - Bilancia il carico (Load Balancing). Distribuisce automaticamente il traffico di rete in entrata tra tutti i Pod attivi e sani che fanno parte di quel servizio.
+# - Identifica i Pod tramite le Label. Usa i cosiddetti Selector (selettori) per individuare dinamicamente quali Pod devono ricevere il traffico, basandosi sulle etichette (label) assegnate ai Pod stessi.
+# - Comunicazione interna tra microservizi. Permette, ad esempio, a un container di frontend di contattare in modo affidabile un container di backend o un database usando semplicemente il nome del Service, senza preoccuparsi di quanti Pod siano attivi o dove si trovino nel cluster.
+# - Esporre applicazioni verso l'esterno. Anche se un Service gestisce principalmente il traffico interno, è il punto di aggancio obbligatorio per una Route (o un Ingress), che è l'oggetto specifico che rende l'applicazione raggiungibile da utenti esterni tramite un URL web (HTTP/HTTPS).
+
 apiVersion: v1 # api
 kind: Service # tipo risorsa
 metadata:
@@ -141,7 +148,7 @@ metadata:
     app: flask-app # Etichette per raggruppare e filtrare il Service
 spec:
   type: ClusterIP # Tipologia di esposizione del Service:
-                  # - ClusterIP (Predefinito): espone il Service solo su un IP interno raggiungibile dall'interno del cluster (perfetto dietro una Route).
+                  # - ClusterIP (Predefinito): espone il Service solo su un IP interno raggiungibile dall'interno del cluster.
                   # - NodePort: apre una porta statica (es. 30000-32767) sull'indirizzo IP di ogni nodo fisico del cluster.
                   # - LoadBalancer: richiede un bilanciatore di carico esterno al provider cloud (es. AWS ELB, MetalLB).
                   # Criterio di selezione: instrada il traffico solo verso i Pod attivi (che passano la readinessProbe) con etichetta app: flask-app
@@ -502,8 +509,19 @@ spec:
     - port: 3000 # Porta esposta dal Service
       targetPort: 3000 # Porta del container in ascolto
 
-
 ---
+# - l'Ingress è un oggetto API che gestisce l'accesso esterno ai servizi all'interno del cluster, tipicamente tramite traffico HTTP e HTTPS,
+# - si posiziona davanti ai tuoi Service e decide come instradare le richieste verso l'applicazione giusta.
+# - Instradamento basato su URL (Path-based routing). Smista il traffico in base al percorso dell'URL. Ad esempio, manda le richieste per miosito.it/api al Service del backend e quelle per miosito.it/shop al Service dell'e-commerce.
+# - Instradamento basato su dominio (Host-based routing). Permette di ospitare più siti o applicazioni sotto lo stesso indirizzo IP pubblico, smistando il traffico in base al nome di dominio (es. app1.miosito.it e app2.miosito.it).
+# - Terminazione SSL/TLS. Gestisce i certificati di sicurezza HTTPS centralmente, decifrando il traffico in entrata prima di passarlo ai Service interni.
+# - Bilanciamento del carico (Load Balancing). Distribuisce le richieste HTTP/HTTPS verso i Service configurati.
+# - Senza un Ingress, per esporre 10 applicazioni diverse verso l'esterno dovresti creare 10 Service di tipo LoadBalancer, pagando per 10 indirizzi IP pubblici separati al tuo cloud provider.
+# - L'Ingress serve a:
+# - Risparmiare costi e risorse. Espone decine di applicazioni diverse usando un unico indirizzo IP pubblico e un solo Load Balancer esterno.
+# - Centralizzare le regole di accesso. Ti permette di configurare in un solo punto sicurezza, certificati HTTPS, reindirizzamenti e regole di traffico.
+# - Creare una risorsa Ingress (tramite file YAML) definisce solo le regole di instradamento, ma non fa nulla da solo. Perché funzioni, nel cluster deve essere installato un Ingress Controller
+# - che è il componente software effettivo che legge quelle regole e gestisce fisicamente il traffico di rete.
 apiVersion: networking.k8s.io/v1 # api
 kind: Ingress # tipo di risorsa
 metadata:
@@ -569,6 +587,7 @@ spec:
                   number: 5000
 
 ---
+# Il ServiceAccount è un'elemento utilizzato dai Pod e dalle applicazioni per autenticarsi e interagire con il cluster o con servizi esterni. (chi sei nel cluster)
 apiVersion: v1 # api 
 kind: ServiceAccount # tipo risorsa
 metadata:
@@ -576,6 +595,7 @@ metadata:
   namespace: 'obs' # namespace
 
 ---
+# Il Role è un oggetto che definisce un insieme di permessi, specificando quali azioni possono essere eseguite su determinate risorse all'interno di un singolo Namespace. (cosa ti è permesso fare)
 apiVersion: rbac.authorization.k8s.io/v1 # api
 kind: Role # tipo risorsa
 metadata:
@@ -593,6 +613,7 @@ rules: # regole di autorizzazione
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
 ---
+# Il RoleBinding è l'oggetto che collega un Role (i permessi) a uno o più soggetti (chi riceve quei permessi), rendendo effettive le autorizzazioni all'interno di un singolo Namespace.
 apiVersion: rbac.authorization.k8s.io/v1 # api
 kind: RoleBinding # tipo risorsa
 metadata:
@@ -740,7 +761,7 @@ spec:
 
     insecureEdgeTerminationPolicy: Redirect # Stabilisce come deve comportarsi il router quando si prova ad utilizzare il traffico non cifrato:
                                             # redirect: Reindirizza automaticamente HTTP -> HTTPS
-                                            # none: blocca il traffico non cifrato, l'utente riceve errore qaundo utilizza http://
+                                            # none: blocca il traffico non cifrato, l'utente riceve errore quando utilizza http://
                                             # allow: permette entrambi i tipi di traffico
   wildcardPolicy: None
 
